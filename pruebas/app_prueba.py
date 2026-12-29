@@ -145,5 +145,12 @@ with sync_playwright() as pw:
     c,p=nuevo(b,22,color_scheme='dark'); p.goto(URL); entrar(p); p.wait_for_selector('#sin-lugar'); p.screenshot(path=f'{CAP}/I-noche.png',full_page=True); ok('de noche no pide recuperar todo en la cena', '1.100' in p.inner_text('#sec-cena header'), p.inner_text('#sec-cena header .tenue'))
     for w in (320,430):
         p.set_viewport_size({'width':w,'height':800}); ok(f'entra en {w} px', p.evaluate('document.documentElement.scrollWidth<=innerWidth')); p.click('nav [data-a=ver-repetir]'); ok(f'  Repetir en {w} px', p.evaluate("document.querySelector('#hoja').scrollWidth<=innerWidth")); p.screenshot(path=f'{CAP}/J-{w}.png'); p.click('[data-a=cerrar-hoja]')
+    # ───── Aprende de tus correcciones ─────
+    sql('delete from comidas; delete from analisis_uso'); c.close(); c,p=nuevo(b,14); p.goto(URL); entrar(p); vistos=[]
+    for i in range(4):
+        fotear(p); p.click('[data-a=analizar]'); p.wait_for_selector('#editor'); g=p.locator('.alimentos li').first.locator('[data-gramos]'); vistos.append(int(g.input_value())); g.fill('360'); p.click('[data-a=guardar]'); hasta(p,f"document.querySelectorAll('#sec-almuerzo .chapa.ok').length==={i+1}")
+    ok('aprende: si siempre corregís el arroz de 240 a 360, cada vez arranca más cerca', vistos[0]==240 and vistos==sorted(vistos) and vistos[-1]>=300, vistos)
+    ok('aprende sobre lo que dijo la IA, no sobre lo ya ajustado', sql("select string_agg(distinct i->>'gramos',',') from comidas, jsonb_array_elements(ia) i where i->>'nombre' like 'Arroz%'")=='240')
+    ok('lo que no corregís queda igual', sql("select string_agg(distinct gramos::text,',') from comida_alimentos where nombre like 'Pechuga%'")=='180.0')
     b.close()
 print('\nFALLAS:',mal if mal else 'ninguna'); sys.exit(bool(mal))

@@ -54,6 +54,8 @@ export async function analizar({ imagen = null, texto = '', nota = '', receta = 
   throw new ErrorDatos('ia', j.mensaje || 'Falló el análisis. Probá de nuevo.', j.error);
 }
 export const conId = (a) => ({ ...a, id: uuid() });
+/** Se guarda junto a la comida para que la app aprenda de lo que corregís. */
+export const loQueDijoLaIA = (alimentos) => alimentos.map((a) => ({ id: a.id, nombre: a.nombre, gramos: a.gramos_ia ?? a.gramos }));
 
 // ───────── Lo pendiente de enviar ─────────
 let _bd;
@@ -117,7 +119,7 @@ async function unaVuelta() {
       if (p.analizar) {
         const r = await analizar({ imagen: p.imagen, texto: p.texto, nota: p.comida.nota });
         if (!r.alimentos.length) throw new ErrorDatos('ia', 'La IA no encontró comida. Tocá para cargarla a mano.', 'vacia');
-        const listo = { ...p, analizar: false, imagen: null, error: '', comida: { ...p.comida, alimentos: r.alimentos, revisar: true } };
+        const listo = { ...p, analizar: false, imagen: null, error: '', comida: { ...p.comida, alimentos: r.alimentos, ...(p.imagen ? { ia: loQueDijoLaIA(r.alimentos) } : {}), revisar: true } };
         if (!(await siSigueIgual(p.id, p.comida.version, listo))) continue;
         p = listo; avisos.cambio();
       }

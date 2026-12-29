@@ -1,4 +1,4 @@
-import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA } from "../supabase/functions/analizar/logica.ts";
+import { conPistas, factorPara, SIN_PISTAS, extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA } from "../supabase/functions/analizar/logica.ts";
 let mal = 0; const ok = (n: string, c: boolean) => { console.log((c ? "ok   " : "FALLA") + " " + n); if (!c) mal++; };
 const F = (fdc_id: number, nombre: string, estado: string, kcal: number, prot: number, carb: number, gras: number) => ({ fdc_id, nombre, estado, kcal, prot, carb, gras });
 const base = [
@@ -56,5 +56,10 @@ r = await analizar({ groq: "k" }, pide([buena], (_u, b) => ok("receta: avisa que
   let roto = ""; try { limpiarRespuesta('{"a":[["Arroz",1'); } catch { roto = "sí"; } ok("respuesta cortada -> error, no datos a medias", roto === "sí");
 }
 ok("no pregunta por aceite en la avena", preguntarGrasa({ alimentos: [{ ...co, nombre: "Porridge de avena" }], preguntas: [] }, "").preguntas.length === 0);
+{ const P = { alimentos: [{ nombre: "arroz blanco cocido", n: 4, d: Math.log(1.5) }, { nombre: "banana", n: 1, d: Math.log(0.8) }], total: { n: 5, d: 0.2 }, habituales: [] }, X = (nombre: string, cantidad: number, medida: string, gramos: number) => conPistas({ nombre, cantidad, medida, gramos }, P);
+  ok("aprende: arroz corregido 4 veces x1,5 -> sube", X("Arroz blanco", 1, "taza", 150).gramos === 188 && X("Arroz blanco", 1, "taza", 150).cantidad === 1.25 && X("Arroz blanco", 1, "taza", 150).gramos_ia === 150);
+  ok("aprende: una sola corrección pesa poco", Math.abs(factorPara("Banana", P) - 0.915) < 0.01 && X("Banana", 1, "unidad", 115).cantidad === 1);
+  ok("aprende: no toca lo que nunca corregiste", X("Fideos", 1, "taza", 150).gramos === 150 && factorPara("Arroz con leche", P) === 1);
+  ok("aprende: nunca más del doble", factorPara("arroz", { ...P, alimentos: [{ nombre: "arroz", n: 90, d: 3 }] }) === 2 && factorPara("x", SIN_PISTAS) === 1); }
 ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.length === 0);
 Deno.exit(mal ? 1 : 0);

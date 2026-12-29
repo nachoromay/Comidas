@@ -1,5 +1,5 @@
 // Función "analizar": exige sesión iniciada, permite 20 análisis por día y guarda las claves solo como secretos.
-import { analizar, ErrorIA, TOPE_DIARIO, validarEntrada } from "./logica.ts";
+import { analizar, ErrorIA, SIN_PISTAS, TOPE_DIARIO, validarEntrada } from "./logica.ts";
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, apikey, content-type, x-client-info", "access-control-allow-methods": "POST, OPTIONS" };
 const responder = (estado: number, cuerpo: unknown) => new Response(JSON.stringify(cuerpo), { status: estado, headers: { ...CORS, "content-type": "application/json" } });
@@ -48,7 +48,8 @@ Deno.serve(async (req) => {
     const quedan = await rpc("usar_analisis", { p_user: user, p_tope: TOPE_DIARIO });
     if (quedan < 0) return fallo(429, "tope", `Ya usaste los ${TOPE_DIARIO} análisis de hoy. Podés cargar la comida a mano.`);
     descontado = true;
-    const r = await analizar(claves, fetch, (q) => rpc("buscar_usda", { p_consulta: q }), entrada);
+    const pistas = entrada.imagen ? await rpc("pistas", { p_user: user }).catch((e) => { console.error(e); return SIN_PISTAS; }) : SIN_PISTAS;
+    const r = await analizar(claves, fetch, (q) => rpc("buscar_usda", { p_consulta: q }), entrada, pistas);
     return responder(200, { ...r, quedan });
   } catch (e) {
     // Si la IA falló, ese intento no te descuenta del día.

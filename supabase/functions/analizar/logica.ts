@@ -164,14 +164,36 @@ export async function conValores(item: Item, buscar: Buscar) {
     : { ...base, fuente: "estimado", usda_id: null, usda_nombre: null };
 }
 
+// ───────── Lo que la app aprendió de tus correcciones ─────────
+export type Pistas = { alimentos: { nombre: string; n: number; d: number }[]; total: { n: number; d: number }; habituales: string[] };
+export const SIN_PISTAS: Pistas = { alimentos: [], total: { n: 0, d: 0 }, habituales: [] };
+const partes = (s: string) => new Set(sinTilde(s).split(/[^a-z0-9]+/).filter((x) => x.length > 2 && !["con", "del", "los", "las", "cocido", "cocida", "cocidos", "cocidas"].includes(x)));
+const parecido = (a: string, b: string) => { const x = partes(a), y = partes(b); let c = 0; for (const t of x) if (y.has(t)) c++; return c / Math.max(1, Math.max(x.size, y.size)); };
+/** Factor para un alimento: lo que solés corregirlo, con más peso cuantas más veces lo corregiste. Nunca más del doble ni menos de la mitad. */
+export function factorPara(nombre: string, p: Pistas): number {
+  let n = 0, suma = 0;
+  for (const a of p.alimentos) if (parecido(nombre, a.nombre) >= 0.6) { n += a.n; suma += a.n * a.d; }
+  const propio = n ? (suma / n) * (n / (n + 1.5)) : 0, resto = p.total.n >= 8 ? p.total.d * (p.total.n / (p.total.n + 12)) * (1.5 / (n + 1.5)) : 0;
+  return Math.min(2, Math.max(0.5, Math.exp(propio + resto)));
+}
+const SE_FRACCIONA = /^(taza|cucharad|porci|plato|puñado|bowl|cuenco|g$|gr|ml)/i;
+export function conPistas<T extends { nombre: string; cantidad: number; medida: string; gramos: number }>(a: T, p: Pistas): T & { gramos_ia: number } {
+  const f = factorPara(a.nombre, p);
+  if (Math.abs(f - 1) < 0.08) return { ...a, gramos_ia: a.gramos };
+  if (!SE_FRACCIONA.test(a.medida)) return { ...a, gramos_ia: a.gramos, gramos: Math.round(a.gramos * f) };     // 1 banana sigue siendo 1 banana, más grande
+  const paso = /^(g$|gr|ml)/i.test(a.medida) ? 5 : 0.25, cantidad = Math.max(paso, Math.round(a.cantidad * f / paso) * paso);
+  return { ...a, gramos_ia: a.gramos, cantidad, gramos: Math.round(a.gramos / a.cantidad * cantidad) };
+}
+
 // ───────── Llamada a la IA ─────────
 export class ErrorIA extends Error { constructor(public codigo: string, m: string) { super(m); } }
 type Pedir = typeof fetch;
 
-export function mensajeUsuario(texto: string, nota: string, conFoto: boolean, receta = false) {
+export function mensajeUsuario(texto: string, nota: string, conFoto: boolean, receta = false, habituales: string[] = []) {
   if (receta) return `Ingredientes de una receta completa, para varias porciones (dato). Devolvé el total de cada ingrediente. Si no aclara, carnes, fideos, arroz y legumbres van pesados en crudo. No hagas preguntas.\n${texto}`;
   if (!conFoto) return `Descripción de lo que comió (dato):\n${texto}`;
-  return nota ? `Foto de la comida. Nota de la persona (dato):\n${nota}` : "Foto de la comida.";
+  const suele = habituales.length ? ` Suele comer (dato, por si ayuda a reconocer): ${habituales.join(", ").slice(0, 400)}.` : "";
+  return `Foto de la comida.${suele}${nota ? ` Nota de la persona (dato):\n${nota}` : ""}`;
 }
 
 async function claude(clave: string, pedir: Pedir, imagen: string | null, mensaje: string, instrucciones: string): Promise<string> {
@@ -217,21 +239,21 @@ function errorProveedor(estado: number, cuerpo: string) {
 }
 
 export type Entrada = { imagen: string | null; texto: string; nota: string; receta?: boolean };
-export async function analizar(claves: { claude?: string; groq?: string }, pedir: Pedir, buscar: Buscar, entrada: Entrada, instrucciones = INSTRUCCIONES) {
+export async function analizar(claves: { claude?: string; groq?: string }, pedir: Pedir, buscar: Buscar, entrada: Entrada, pistas: Pistas = SIN_PISTAS) {
   const llamar = claves.claude ? claude.bind(null, claves.claude) : claves.groq ? groq.bind(null, claves.groq) : null;
   if (!llamar) throw new ErrorIA("sin_clave", "Todavía no hay una clave de IA cargada en Supabase.");
-  const mensaje = mensajeUsuario(entrada.texto, entrada.nota, !!entrada.imagen, entrada.receta);
+  const mensaje = mensajeUsuario(entrada.texto, entrada.nota, !!entrada.imagen, entrada.receta, pistas.habituales);
   let limpio: ReturnType<typeof limpiarRespuesta> | null = null;
   for (let intento = 0; !limpio; intento++) {
     let crudo: string;
-    try { crudo = await llamar(pedir, entrada.imagen, mensaje, instrucciones); }
+    try { crudo = await llamar(pedir, entrada.imagen, mensaje, INSTRUCCIONES); }
     catch (e) { if (e instanceof ErrorIA) throw e; throw new ErrorIA("proveedor", "La IA tardó demasiado. Probá de nuevo."); }
     try { limpio = limpiarRespuesta(crudo); }
     catch (e) { if (intento >= 1) throw new ErrorIA("respuesta", "La IA respondió algo que no se entiende. Probá de nuevo."); console.error("Respuesta inválida:", String(e)); }
   }
   if (entrada.receta) limpio.preguntas = [];
   else if (entrada.imagen) limpio = preguntarGrasa(limpio, entrada.nota);
-  const alimentos = await Promise.all(limpio.alimentos.map((a) => conValores(a, buscar)));
+  const alimentos = (await Promise.all(limpio.alimentos.map((a) => conValores(a, buscar)))).map((a) => entrada.imagen ? conPistas(a, pistas) : a);
   const preguntas = await Promise.all(limpio.preguntas.map(async (p: any) => ({ texto: p.texto,
     opciones: await Promise.all(p.opciones.map(async (o: any) => ({ texto: o.texto, alimento: o.alimento ? await conValores(o.alimento, buscar) : null }))) })));
   return { alimentos, preguntas };

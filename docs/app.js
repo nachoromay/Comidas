@@ -1,4 +1,4 @@
-import { sb, sesionLocal, leerDia, guardarMetas, guardarPeso, guardarPlato, exportar, analizar, conId, pendientes, encolar, descartarPendiente, reintentarYa, enviar, alEnviar, leerBorrador, ponerBorrador, quitarBorrador, prepararFoto } from './datos.js';
+import { sb, sesionLocal, leerDia, guardarMetas, guardarPeso, guardarPlato, exportar, analizar, conId, loQueDijoLaIA, pendientes, encolar, descartarPendiente, reintentarYa, enviar, alEnviar, leerBorrador, ponerBorrador, quitarBorrador, prepararFoto } from './datos.js';
 import { SECCIONES, nombreTipo, minutos, tipoPorHora, repartir, atrasoMerienda, FACILES, porcion, ritmo, ajustar } from './plan.js';
 import { valores, sumar, f0, f1, f2, aNumero, fechaLocal, horaLocal, zonaLocal, nombreDia, uuid } from './calculo.js';
 
@@ -258,7 +258,7 @@ async function hacerAnalisis() {
     const r = await analizar({ imagen: ed.imagen, texto: ed.texto, nota: ed.imagen ? ed.comida.nota : '', receta: plato });
     if (ed !== mio) return;
     if (!r.alimentos.length) return verPrevia(ed.imagen ? 'No encontré comida en la foto. Sacá otra o cargala a mano.' : 'No encontré comida en el texto. Escribilo con más detalle.');
-    Object.assign(ed, { etapa: 'editar', preguntas: r.preguntas, resueltas: {}, quedan: r.quedan }); ed.comida.alimentos = r.alimentos;
+    Object.assign(ed, { etapa: 'editar', preguntas: r.preguntas, resueltas: {}, quedan: r.quedan }); ed.comida.alimentos = r.alimentos; if (ed.imagen) ed.comida.ia = loQueDijoLaIA(r.alimentos);
     anotar(true); verEditor();
   } catch (e) {
     if (ed !== mio) return;
@@ -320,7 +320,7 @@ const rinde = (n) => `${f2(n)} ${n === 1 ? 'porción' : 'porciones'}`;
 function filaAlimento(a) {
   const v = valores(a);
   const origen = a.fuente === 'usda' ? `<span class="chapa usda" title="${esc(a.usda_nombre)}">USDA</span>` : a.fuente === 'manual' ? '<span class="chapa">A mano</span>' : '<span class="chapa est">Estimado</span>';
-  const extra = (a.estado === 'crudo' && ed.modo === 'plato' ? '<span class="chapa">En crudo</span>' : '') + (a.confianza === 'baja' ? '<span class="chapa baja">Revisá la cantidad</span>' : '');
+  const extra = (a.estado === 'crudo' && ed.modo === 'plato' ? '<span class="chapa">En crudo</span>' : '') + (a.gramos_ia && Math.abs(a.gramos_ia - a.gramos) > 1 && ed.nueva ? '<span class="chapa ok">A tu medida</span>' : '') + (a.confianza === 'baja' ? '<span class="chapa baja">Revisá la cantidad</span>' : '');
   return `<li data-id="${a.id}"><div class="linea"><strong>${esc(a.nombre)}</strong><button class="quitar" data-a="quitar" aria-label="Quitar ${esc(a.nombre)}">${ico(I.x, 18)}</button></div>
     <div class="linea ajuste"><div class="paso"><button data-a="menos" aria-label="Menos ${esc(a.nombre)}">${ico(I.menos, 18)}</button><span class="cant">${esc(cuanto(a))}</span><button data-a="mas" aria-label="Más ${esc(a.nombre)}">${ico(I.mas, 18)}</button></div>
     <label class="gr"><input inputmode="decimal" data-gramos value="${sinMiles(a.gramos)}" aria-label="Gramos de ${esc(a.nombre)}"> g</label></div>
@@ -361,7 +361,7 @@ hoja.addEventListener('input', (ev) => {
   }
 });
 
-const limpiar = (alimentos) => alimentos.map(({ _u, kcal, prot, carb, gras, ...a }) => a);
+const limpiar = (alimentos) => alimentos.map(({ _u, gramos_ia, kcal, prot, carb, gras, ...a }) => a);
 async function guardar() {
   if (guardando) return;
   const mal = $('[data-gramos].mal', hoja); if (mal) { mal.focus(); return avisar('Revisá los gramos marcados en rojo.'); }
@@ -381,7 +381,7 @@ async function terminarEnvio(comida, hecho, accion) {
   if (!p) avisar(hecho, accion); else avisar(p.error ? 'Pendiente: ' + p.error : 'Pendiente. Se envía solo cuando haya conexión.', accion);
 }
 async function cambiarBorrada(comida, borrada) {
-  const { alimentos, veces, ...resto } = comida;
+  const { alimentos, veces, ia, ...resto } = comida;
   const n = { ...resto, borrada_en: borrada ? new Date().toISOString() : null, version: Math.max(Date.now(), comida.version + 1), alimentos: limpiar(alimentos) };
   await encolar(n); await refrescarPend(); pintar(); return n;
 }
