@@ -1,6 +1,6 @@
 import { sb, sesionLocal, leerDia, guardarMetas, guardarPeso, guardarPlato, exportar, analizar, conId, pendientes, encolar, descartarPendiente, reintentarYa, enviar, alEnviar, leerBorrador, ponerBorrador, quitarBorrador, prepararFoto } from './datos.js';
-import { SECCIONES, nombreTipo, minutos, tipoPorHora, repartir, atrasoMerienda, FACILES, porcion, ritmo, ajustar } from './plan.js';
-import { valores, sumar, f0, f1, f2, aNumero, fechaLocal, horaLocal, zonaLocal, nombreDia, uuid, textoLimite } from './calculo.js';
+import { SECCIONES, nombreTipo, minutos, tipoPorHora, repartir, atrasoMerienda, FACILES, porcion, ritmo, ajustar, preguntaCantidad } from './plan.js';
+import { valores, sumar, f0, f1, f2, aNumero, fechaLocal, horaLocal, zonaLocal, nombreDia, uuid, textoLimite, rangoKcal } from './calculo.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const pantalla = $('#pantalla'), hoja = $('#hoja'), hoja2 = $('#hoja2'), aviso = $('#aviso'), archivo = $('#archivo');
@@ -260,7 +260,7 @@ async function hacerAnalisis() {
     const r = await analizar({ imagen: ed.imagen, texto: ed.texto, nota: ed.imagen ? ed.comida.nota : '', receta: plato });
     if (ed !== mio) return;
     if (!r.alimentos.length) return verPrevia(ed.imagen ? 'No encontré comida en la foto. Sacá otra o cargala a mano.' : 'No encontré comida en el texto. Escribilo con más detalle.');
-    Object.assign(ed, { etapa: 'editar', preguntas: r.preguntas, resueltas: {}, quedan: r.quedan }); ed.comida.alimentos = r.alimentos;
+    Object.assign(ed, { etapa: 'editar', preguntas: r.preguntas, resueltas: {}, quedan: r.quedan, cuanto: ed.imagen && !/\d\s*(g|gr|gramos|kg)\b/i.test(ed.comida.nota) ? preguntaCantidad(r.alimentos) : null }); ed.comida.alimentos = r.alimentos;
     anotar(true); verEditor();
   } catch (e) {
     if (ed !== mio) return;
@@ -290,7 +290,7 @@ function verEditor() {
   abrir(hoja, `${barraHoja(btnCancelar('cancelar'), ed.nueva ? 'Revisá la comida' : 'Editar comida')}
     <div class="cuerpo" id="editor">${elegirTipo()}
       ${c.foto ? `<img class="foto baja" src="${esc(ed.imagen || c.foto)}" alt="Foto de la comida">` : ''}
-      ${ed.preguntas.map((p, i) => `<fieldset class="pregunta"><legend>${esc(p.texto)}</legend><div class="opciones">${p.opciones.map((o, j) => `<button data-a="responder" data-p="${i}" data-o="${j}" aria-pressed="${ed.resueltas[i]?.o === j}">${esc(o.texto)}</button>`).join('')}</div></fieldset>`).join('')}
+      ${verCuanto()}${ed.preguntas.map((p, i) => `<fieldset class="pregunta"><legend>${esc(p.texto)}</legend><div class="opciones">${p.opciones.map((o, j) => `<button data-a="responder" data-p="${i}" data-o="${j}" aria-pressed="${ed.resueltas[i]?.o === j}">${esc(o.texto)}</button>`).join('')}</div></fieldset>`).join('')}
       ${listaAlimentos('No hay alimentos. Agregá al menos uno para poder guardar.')}
       <div class="grupo campos"><label>Cuándo<input id="ed-cuando" type="datetime-local" value="${c.fecha}T${c.hora}" required></label>
       <label>Nota<input id="ed-nota" maxlength="500" value="${esc(c.nota)}" placeholder="Opcional"></label></div>
@@ -299,6 +299,12 @@ function verEditor() {
     <footer class="pie-hoja"><div class="total" id="ed-total"></div><button class="principal ancho" data-a="guardar">Guardar</button></footer>`);
   if (seguia) hoja.scrollTop = y;
   totalEditor();
+}
+/** "¿Cuánto pollo comiste?": un toque corrige lo que más calorías suma. Se puede saltear. */
+function verCuanto() {
+  const q = ed.cuanto; if (!q || !ed.comida.alimentos.some((a) => a.id === q.id)) return '';
+  const u = (n) => `${{ 0.5: '½', 1: '1', 1.5: '1½', 2: '2' }[n]} ${n > 1 ? (/ de /.test(q.unidad) ? q.unidad.replace(/^\S+/, plural) : q.unidad.split(' ').map(plural).join(' ')) : q.unidad}`;
+  return `<fieldset class="pregunta" id="cuanto"><legend>¿Cuánto comiste de ${esc(q.nombre[0].toLowerCase() + q.nombre.slice(1))}?</legend><div class="opciones cuatro">${q.opciones.map((n) => `<button data-a="cuanto" data-n="${n}" aria-pressed="${q.n === n}">${esc(u(n))}<small>≈ ${f0(q.gramos * n)} g</small></button>`).join('')}</div><button class="saltear" data-a="saltear-cuanto">${q.n ? 'Volver a lo que midió la foto' : 'Saltear'}</button></fieldset>`;
 }
 const listaAlimentos = (vacio) => `<h3>Alimentos</h3>
       ${ed.comida.alimentos.length ? `<ul class="grupo alimentos">${ed.comida.alimentos.map(filaAlimento).join('')}</ul>` : `<p class="tenue sangria">${vacio}</p>`}
@@ -326,16 +332,18 @@ function filaAlimento(a) {
   return `<li data-id="${a.id}"><div class="linea"><strong>${esc(a.nombre)}</strong><button class="quitar" data-a="quitar" aria-label="Quitar ${esc(a.nombre)}">${ico(I.x, 18)}</button></div>
     <div class="linea ajuste"><div class="paso"><button data-a="menos" aria-label="Menos ${esc(a.nombre)}">${ico(I.menos, 18)}</button><span class="cant">${esc(cuanto(a))}</span><button data-a="mas" aria-label="Más ${esc(a.nombre)}">${ico(I.mas, 18)}</button></div>
     <label class="gr"><input inputmode="decimal" data-gramos value="${sinMiles(a.gramos)}" aria-label="Gramos de ${esc(a.nombre)}"> g</label></div>
-    <div class="linea"><span class="vals">${textoValores(v)}</span><span class="chapas">${origen}${extra}</span></div></li>`;
+    <div class="linea"><span class="vals">${textoValores(v)}</span><span class="chapas">${origen}${extra}</span></div>${a.rango ? `<span class="rango tenue">No es seguro: entre ${f0(a.rango[0])} y ${f0(a.rango[1])} g</span>` : ''}</li>`;
 }
 const textoValores = (v) => `≈ ${f0(v.kcal)} kcal, ${f1(v.prot)} g prot.`;
 function totalEditor() {
   const plato = ed.modo === 'plato', t = sumar(plato ? porcion(ed.comida.alimentos, 1 / ed.comida.porciones) : ed.comida.alimentos), z = $('#ed-total'); if (!z) return;
-  z.innerHTML = `<strong>≈ ${f0(t.kcal)} kcal${plato && ed.comida.porciones !== 1 ? ' <small>por porción</small>' : ''}</strong><span>${f1(t.prot)} g prot., ${f1(t.carb)} g carb., ${f1(t.gras)} g grasa</span>`;
+  const d = plato ? null : rangoKcal(ed.comida.alimentos);
+  z.innerHTML = `<strong>≈ ${f0(t.kcal)} kcal${plato && ed.comida.porciones !== 1 ? ' <small>por porción</small>' : d ? ` <small>entre ${f0(d.min)} y ${f0(d.max)}</small>` : ''}</strong><span>${f1(t.prot)} g prot., ${f1(t.carb)} g carb., ${f1(t.gras)} g grasa</span>`;
   const b = $('.pie-hoja .principal', hoja); if (b) b.disabled = !ed.comida.alimentos.length;
 }
 function actualizarFila(a, tocaGramos = true) {
   const li = $(`li[data-id="${a.id}"]`, hoja); if (!li) return;
+  delete a.rango; $('.rango', li)?.remove();                                    // lo corregiste vos: ya no hay duda
   $('.cant', li).textContent = cuanto(a); $('.vals', li).textContent = textoValores(valores(a));
   if (tocaGramos) { const i = $('[data-gramos]', li); i.value = sinMiles(a.gramos); i.classList.remove('mal'); }
   totalEditor(); anotar();
@@ -363,7 +371,7 @@ hoja.addEventListener('input', (ev) => {
   }
 });
 
-const limpiar = (alimentos) => alimentos.map(({ _u, kcal, prot, carb, gras, ...a }) => a);
+const limpiar = (alimentos) => alimentos.map(({ _u, rango, kcal, prot, carb, gras, ...a }) => a);
 async function guardar() {
   if (guardando) return;
   const mal = $('[data-gramos].mal', hoja); if (mal) { mal.focus(); return avisar('Revisá los gramos marcados en rojo.'); }
@@ -566,6 +574,7 @@ const acciones = {
       if (navigator.onLine && x.p.error && x.p.desde < Date.now() + 1e11 && !(x.p.limite?.hasta > Date.now())) { await reintentarYa(x.c.id); avisar('Reintentando…'); await enviar(); await refrescarPend(); pintar(); if (!E.pend.some((p) => p.id === x.c.id && p.analizar)) return; }
       ed = { modo: 'comida', etapa: 'editar', comida: structuredClone(x.c), imagen: x.p.imagen, texto: x.p.texto, preguntas: [], resueltas: {}, nueva: false, original: x.c };
     } else ed = { modo: 'comida', etapa: 'editar', comida: structuredClone(x.c), imagen: null, texto: '', preguntas: [], resueltas: {}, nueva: false, original: x.c };
+    if (x.c.revisar && x.c.foto && x.c.alimentos.length) ed.cuanto = preguntaCantidad(ed.comida.alimentos);
     verEditor();
   },
   cancelar: async () => {
@@ -578,6 +587,16 @@ const acciones = {
     if (antes?.id) { const i = al.findIndex((a) => a.id === antes.id); if (i >= 0) al.splice(i, 1); }
     const nuevo = ed.preguntas[p].opciones[o].alimento ? conId(ed.preguntas[p].opciones[o].alimento) : null;
     if (nuevo) al.push(nuevo); ed.resueltas[p] = { o, id: nuevo?.id }; anotar(true); verEditor();
+  },
+  cuanto: (b) => {
+    const q = ed.cuanto, a = ed.comida.alimentos.find((x) => x.id === q.id), n = +b.dataset.n;
+    q.antes ??= { cantidad: a.cantidad, medida: a.medida, gramos: a.gramos, confianza: a.confianza, rango: a.rango }; q.n = n;
+    Object.assign(a, { cantidad: n, medida: q.unidad, gramos: red1(q.gramos * n), confianza: 'alta', _u: q.gramos }); delete a.rango; anotar(true); verEditor();
+  },
+  'saltear-cuanto': () => {
+    const q = ed.cuanto, a = ed.comida.alimentos.find((x) => x.id === q.id);
+    if (q.n) { Object.assign(a, q.antes); delete a._u; if (!a.rango) delete a.rango; q.n = null; q.antes = undefined; } else ed.cuanto = null;
+    anotar(true); verEditor();
   },
   quitar: (b) => { const id = b.closest('li').dataset.id; ed.comida.alimentos = ed.comida.alimentos.filter((a) => a.id !== id); anotar(true); verEditor(); },
   menos: (b) => mover(ed.comida.alimentos.find((a) => a.id === b.closest('li').dataset.id), -1),

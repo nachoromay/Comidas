@@ -50,6 +50,24 @@ export const FACILES = [
   { nombre: '2 sándwiches de jamón y queso', alimentos: [it('Pan lactal', 4, 'rebanada', 112, '', 2758993, 'Bread, white, commercial', 263, 9.5, 50, 2.84), it('Jamón cocido', 3, 'feta', 60, '', 746952, 'Ham, sliced, restaurant', 121, 19.6, 2.36, 3.68), it('Queso', 2, 'feta', 40, '', 329370, 'Cheese, mozzarella, low moisture, part-skim', 298, 23.7, 4.44, 20.4)] },
 ];
 
+/** Medidas caseras de lo que más se repite, en gramos ya cocidos y servidos. Aproximadas: porciones típicas de USDA redondeadas. */
+const MEDIDAS = [
+  [/s[áa]ndwich|empanada|ensalada|sopa|guiso|tarta|pizza|wrap|taco|nugget|alita|arroz con leche|con pan\b/i, null],
+  [/milanesa/i, 'milanesa', 130], [/arroz/i, 'taza', 160], [/fideo|pasta|spag|espagu|tallar[ií]n|macarr|penne|mo[ñn]ito|fettu|[ñn]oqui|raviol/i, 'taza', 140],
+  [/lenteja|garbanzo|poroto|alubia|frijol/i, 'taza', 170], [/pur[ée]/i, 'taza', 210], [/quinoa|cusc[uú]s/i, 'taza', 170], [/avena cocida|porridge/i, 'taza', 235],
+  [/(muslo|pata|contramuslo).*pollo|pollo.*(muslo|pata)/i, 'pata muslo', 150], [/pechuga|suprema|pollo/i, 'pechuga', 170],
+  [/bife|churrasco|entrecot|lomo|carne asada/i, 'bife', 170], [/salm[oó]n|merluza|pescado|filet/i, 'filete', 150], [/huevo/i, 'huevo', 50],
+];
+/** Lo que más calorías suma en el plato: conviene preguntar cuánto fue, porque ahí un error pesa más. */
+export function preguntaCantidad(alimentos) {
+  const a = alimentos.filter((x) => x.gramos > 0).reduce((m, x) => (!m || x.gramos * x.kcal_100 > m.gramos * m.kcal_100 ? x : m), null);
+  if (!a) return null;
+  const m = a.estado === 'crudo' ? null : MEDIDAS.find(([re]) => re.test(a.nombre)), suelta = /^(g|gr|gramos?|ml)$/i.test(a.medida);
+  if (!m?.[1] && (suelta || !(a.cantidad > 0))) return null;
+  const unidad = m?.[1] ?? a.medida, gramos = m?.[1] ? m[2] : Math.round(a.gramos / a.cantidad * 10) / 10;
+  return { id: a.id, nombre: a.nombre, unidad, gramos, opciones: [0.5, 1, 1.5, 2] };
+}
+
 /** Porción de un plato que rinde varias. */
 export const porcion = (alimentos, factor) => alimentos.map((a) => ({ ...a, cantidad: Math.max(0.01, Math.round(a.cantidad * factor * 100) / 100), gramos: Math.max(0.1, Math.round(a.gramos * factor * 10) / 10) }));
 

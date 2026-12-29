@@ -11,6 +11,12 @@ export function sumar(alimentos) {
   for (const a of alimentos) { const v = valores(a); k += v.kcal; p += r(v.prot * 10); c += r(v.carb * 10); g += r(v.gras * 10); }
   return { kcal: k, prot: p / 10, carb: c / 10, gras: g / 10 };
 }
+/** Rango de calorías cuando la IA dudó del peso. Los errores de varios alimentos se compensan en parte: no se suman los extremos. */
+export function rangoKcal(alimentos) {
+  let k = 0, menos = 0, mas = 0;
+  for (const a of alimentos) { const v = kcalDe(a.gramos, a.kcal_100); k += v; if (a.rango) { menos += (v - kcalDe(a.rango[0], a.kcal_100)) ** 2; mas += (kcalDe(a.rango[1], a.kcal_100) - v) ** 2; } }
+  return menos + mas > 0 ? { min: r((k - Math.sqrt(menos)) / 10) * 10, max: r((k + Math.sqrt(mas)) / 10) * 10 } : null;
+}
 const n0 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 });
 const n1 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 1 });
 const n2 = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });

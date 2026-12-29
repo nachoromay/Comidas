@@ -1,5 +1,6 @@
 import { repartir, tipoPorHora, atrasoMerienda, ritmo, ajustar, porcion, FACILES, SECCIONES } from '../docs/plan.js';
-import { sumar } from '../docs/calculo.js';
+import { sumar, rangoKcal } from '../docs/calculo.js';
+import { preguntaCantidad } from '../docs/plan.js';
 let mal = 0; const ok = (n, c, x = '') => { console.log((c ? 'ok    ' : 'FALLA ') + n + (x !== '' ? `  [${x}]` : '')); if (!c) mal++; };
 const M = { kcal: 3400, prot: 160, carb: 490, gras: 90 }, cero = { kcal: 0, prot: 0, carb: 0, gras: 0 }, S = (...x) => new Set(x);
 for (const k of ['kcal', 'prot', 'carb', 'gras']) ok(`el reparto suma la meta de ${k}`, SECCIONES.reduce((a, s) => a + s.base[k], 0) === M[k]);
@@ -19,4 +20,13 @@ ok('peso: límites 0,2 y 0,4 no tocan', ritmo([P(0, 79.4), P(1, 79.4), P(14, 79)
 ok('peso: después de ajustar espera 3 semanas', ritmo([P(0, 79), P(1, 79), P(14, 79), P(15, 79)], hoy, '2027-02-14').cambio === 0);
 const a = ajustar(M, 150); ok('el ajuste va a los carbohidratos', a.kcal === 3550 && a.carb === 528 && a.prot === 160 && a.gras === 90);
 ok('receta: porción', porcion([{ cantidad: 1, gramos: 500 }], 1 / 4)[0].gramos === 125 && porcion([{ cantidad: 1, gramos: 500 }], 1 / 4)[0].cantidad === 0.25);
+{ const A = (id, nombre, gramos, kcal_100, cantidad = 1, medida = 'taza', estado = 'cocido') => ({ id, nombre, gramos, kcal_100, cantidad, medida, estado, prot_100: 0, carb_100: 0, gras_100: 0 });
+  let q = preguntaCantidad([A(1, 'Arroz blanco cocido', 240, 130), A(2, 'Pechuga de pollo a la plancha', 200, 165), A(3, 'Ensalada', 300, 20)]);
+  ok('pregunta por lo que más calorías suma', q.id === 2 && q.unidad === 'pechuga' && q.gramos === 170 && q.opciones.join() === '0.5,1,1.5,2');
+  q = preguntaCantidad([A(1, 'Arroz blanco cocido', 400, 130)]); ok('arroz en tazas', q.unidad === 'taza' && q.gramos === 160);
+  q = preguntaCantidad([A(1, 'Sándwich de pollo', 250, 250, 1, 'unidad')]); ok('un sándwich de pollo no se pregunta en pechugas', q.unidad === 'unidad' && q.gramos === 250);
+  q = preguntaCantidad([A(1, 'Alitas de pollo', 130, 300, 3, 'unidad')]); ok('alitas: usa la unidad que vio la IA', q.unidad === 'unidad' && q.gramos === 43.3);
+  q = preguntaCantidad([A(1, 'Pechuga de pollo', 220, 120, 1, 'unidad', 'crudo')]); ok('en crudo no usa la medida de cocido', q.gramos === 220);
+  ok('sin alimentos o en gramos sueltos no pregunta', preguntaCantidad([]) === null && preguntaCantidad([A(1, 'Queso', 60, 300, 60, 'g', '')]) === null);
+  const d = rangoKcal([{ ...A(1, 'x', 200, 100), rango: [150, 260] }, A(2, 'y', 100, 100)]); ok('rango del total', d.min === 250 && d.max === 360 && rangoKcal([A(1, 'x', 200, 100)]) === null); }
 process.exit(mal ? 1 : 0);
