@@ -1,0 +1,9 @@
+{
+  "name": "comidas",
+  "private": true,
+  "devDependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "deno": "2.9.10",
+    "pg": "^8"
+  }
+}
