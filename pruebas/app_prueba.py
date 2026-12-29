@@ -84,7 +84,7 @@ with sync_playwright() as pw:
     # borrador
     fotear(p); p.click('[data-a=analizar]'); p.wait_for_selector('#editor'); p.wait_for_timeout(600); p.reload(); p.wait_for_selector('[data-a=seguir-borrador]'); p.click('[data-a=seguir-borrador]'); p.wait_for_selector('.alimentos li'); ok('si iPhone cierra la app en medio de una carga, se recupera', p.locator('.alimentos li').count()==3); p.click('[data-a=cancelar]'); p.wait_for_timeout(300)
     # errores de la IA y tope
-    p.click('[data-a=escribir]'); p.fill('#previa-texto','falla'); p.click('[data-a=analizar]'); p.wait_for_selector('#hoja .malo'); ok('si la IA falla lo dice y no pierde el texto','límite' in p.inner_text('#hoja .malo') and p.input_value('#previa-texto')=='falla'); u=sql('select cantidad from analisis_uso')
+    p.click('[data-a=escribir]'); p.fill('#previa-texto','falla'); p.click('[data-a=analizar]'); p.wait_for_selector('#hoja .malo'); ok('si la IA falla lo dice y no pierde el texto','límite' in p.inner_text('#hoja .malo').lower() and p.input_value('#previa-texto')=='falla'); u=sql('select cantidad from analisis_uso')
     sql('update analisis_uso set cantidad=20'); p.click('[data-a=analizar]'); hasta(p,"document.querySelector('#hoja .malo')?.innerText.includes('20')"); ok('tope de 20 por día', True, p.inner_text('#hoja .malo')); p.click('[data-a=cancelar]')
     ok('un análisis fallido no descuenta', u=='4', f'contados {u}')
     # exportar

@@ -1,4 +1,6 @@
-import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA } from "../supabase/functions/analizar/logica.ts";
+import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA, hastaMedianoche, leerLimite } from "../supabase/functions/analizar/logica.ts";
+// @ts-ignore: es JavaScript de la app
+import { textoLimite } from "../docs/calculo.js";
 let mal = 0; const ok = (n: string, c: boolean) => { console.log((c ? "ok   " : "FALLA") + " " + n); if (!c) mal++; };
 const F = (fdc_id: number, nombre: string, estado: string, kcal: number, prot: number, carb: number, gras: number) => ({ fdc_id, nombre, estado, kcal, prot, carb, gras });
 const base = [
@@ -57,4 +59,18 @@ r = await analizar({ groq: "k" }, pide([buena], (_u, b) => ok("receta: avisa que
 }
 ok("no pregunta por aceite en la avena", preguntarGrasa({ alimentos: [{ ...co, nombre: "Porridge de avena" }], preguntas: [] }, "").preguntas.length === 0);
 ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.length === 0);
+{ // Límites: mensajes reales de Groq del 29/12/2026
+  const m = (c: string, f: string) => `{"error":{"message":"Rate limit reached for model on ${c}. Please try again in ${f}. Need more tokens? Upgrade at https://console.groq.com/settings/billing"}}`;
+  const dia = m("tokens per day (TPD): Limit 200000, Used 199379, Requested 3233", "18m48.384s"), min = m("input tokens per minute (ITPM): Limit 7000, Used 4481, Requested 2986", "4.002857142s");
+  const l = leerLimite(dia); ok("límite diario: 18m48s", l.diario && Math.round(l.espera) === 1128);
+  const n = leerLimite(min); ok("límite por minuto: 4 s", !n.diario && Math.round(n.espera) === 4);
+  ok("lee horas y milisegundos", leerLimite(m("requests per day (RPD): Limit 100", "1h2m3s")).espera === 3723 && Math.abs(leerLimite(m("requests per minute (RPM)", "630ms")).espera - .63) < 1e-9);
+  ok("sin tiempo en el texto usa retry-after", leerLimite("{}", "33").espera === 33 && !leerLimite("{}", "33").diario);
+  const cae = async (cuerpo: string) => { let v = 0; try { await analizar({ groq: "k" }, (() => { v++; return Promise.resolve(new Response(cuerpo, { status: 429 })); }) as any, buscar, { imagen: null, texto: "a", nota: "" }); } catch (e) { return { v, e: e as ErrorIA }; } return { v, e: null as any }; };
+  let x = await cae(dia); ok("diario: no insiste, código y espera", x.v === 1 && x.e.codigo === "limite_dia" && x.e.espera === 1129 && x.e.message.includes("diario"));
+  x = await cae(min); ok("por minuto: insiste 2 veces y avisa", x.v === 3 && x.e.codigo === "ocupada" && x.e.espera === 5 && x.e.message.includes("minuto"));
+  ok("el tope propio se renueva a la medianoche de Madrid", hastaMedianoche(new Date("2026-12-29T18:40:00Z")) === 4 * 3600 + 20 * 60 && hastaMedianoche(new Date("2026-12-29T23:00:00Z")) === 86400);
+  const T = (codigo: string, s: number) => textoLimite({ codigo, hasta: 1e12 + s * 1000 }, 1e12);
+  ok("textos de los tres límites", /por minuto.*Faltan 41 segundos\.$/.test(T("ocupada", 41)) && /diario.*19 minutos \(a las \d\d:\d\d\)/.test(T("limite_dia", 1129)) && /20 análisis.*4 h 20 min/.test(T("tope", 15600)), T("limite_dia", 1129));
+}
 Deno.exit(mal ? 1 : 0);

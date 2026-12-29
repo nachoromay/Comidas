@@ -165,7 +165,8 @@ export async function conValores(item: Item, buscar: Buscar) {
 }
 
 // ───────── Llamada a la IA ─────────
-export class ErrorIA extends Error { constructor(public codigo: string, m: string) { super(m); } }
+/** espera: segundos que faltan para poder analizar otra vez (0 = no se sabe). */
+export class ErrorIA extends Error { constructor(public codigo: string, m: string, public espera = 0) { super(m); } }
 type Pedir = typeof fetch;
 
 export function mensajeUsuario(texto: string, nota: string, conFoto: boolean, receta = false) {
@@ -200,17 +201,36 @@ async function groq(clave: string, pedir: Pedir, imagen: string | null, mensaje:
         messages: [{ role: "system", content: instrucciones }, { role: "user", content: user }] }),
     });
     if (r.ok) { const j = await r.json(); return j.choices?.[0]?.message?.content ?? ""; }
-    const cuerpo = await r.text(), seg = Number(cuerpo.match(/try again in ([\d.]+)s/i)?.[1]);
-    if (r.status !== 429 || vez >= 2 || !(seg <= 45)) throw errorProveedor(r.status, cuerpo);
+    const cuerpo = await r.text(), { espera: seg } = leerLimite(cuerpo, r.headers.get("retry-after"));
+    if (r.status !== 429 || vez >= 2 || !seg || seg > 45) throw errorProveedor(r.status, cuerpo, r.headers.get("retry-after"));
     await esperar((seg + 0.5) * 1000);                                          // Groq dice cuánto falta: esperamos y reintentamos
   }
 }
 let esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const paraPruebas = (e: typeof esperar) => { esperar = e; };
 
-function errorProveedor(estado: number, cuerpo: string) {
+/** Groq avisa así: "...on tokens per day (TPD): Limit 200000, Used 199379... Please try again in 18m48.384s." */
+export function leerLimite(cuerpo: string, retryAfter: string | null = null): { diario: boolean; espera: number } {
+  const t = cuerpo.match(/try again in ((?:[\d.]+(?:ms|h|m|s))+)/i)?.[1] ?? "", por: Record<string, number> = { h: 3600, m: 60, s: 1, ms: 0.001 };
+  let espera = 0;
+  for (const [, n, u] of t.matchAll(/([\d.]+)(ms|h|m|s)/gi)) espera += Number(n) * por[u.toLowerCase()];
+  if (!(espera > 0)) espera = Number(retryAfter) || 0;
+  const diario = /per day|\([A-Z]*PD\)/i.test(cuerpo) || (!/per minute|\([A-Z]*PM\)/i.test(cuerpo) && espera > 120);
+  return { diario, espera };
+}
+/** Segundos hasta la medianoche de Madrid, que es cuando la base renueva los análisis del día. */
+export function hastaMedianoche(ahora = new Date()): number {
+  const [h, m, s] = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).format(ahora).split(":").map(Number);
+  return 86400 - (h * 3600 + m * 60 + s);
+}
+
+function errorProveedor(estado: number, cuerpo: string, retryAfter: string | null = null) {
   console.error("Proveedor de IA:", estado, cuerpo.slice(0, 500));
-  if (estado === 429) return new ErrorIA("ocupada", "La IA gratuita está al límite. Esperá un minuto y probá de nuevo.");
+  if (estado === 429) {
+    const { diario, espera } = leerLimite(cuerpo, retryAfter);
+    return diario ? new ErrorIA("limite_dia", "Llegaste al límite diario de la IA gratis. Podés cargar la comida a mano.", Math.ceil(espera))
+      : new ErrorIA("ocupada", "Llegaste al límite por minuto de la IA gratis. Esperá un minuto y probá de nuevo.", Math.ceil(espera) || 60);
+  }
   if (estado === 401 || estado === 403) return new ErrorIA("clave", "La clave de la IA no es válida. Hay que cargarla de nuevo en Supabase.");
   if (/credit|billing/i.test(cuerpo)) return new ErrorIA("saldo", "La cuenta de la IA no tiene saldo.");
   return new ErrorIA("proveedor", "La IA no respondió bien. Probá de nuevo.");

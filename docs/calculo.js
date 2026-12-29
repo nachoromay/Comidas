@@ -23,3 +23,16 @@ export const horaLocal = (d = new Date()) => `${p2(d.getHours())}:${p2(d.getMinu
 export const zonaLocal = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export const nombreDia = (f) => new Intl.DateTimeFormat('es-AR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(f + 'T12:00:00'));
 export const uuid = () => crypto.randomUUID();
+
+/** Los tres límites que frenan el análisis. `hasta` es la hora (en ms) en la que se puede volver a analizar. */
+export const LIMITES = ['ocupada', 'limite_dia', 'tope'];
+export function falta(ms) {
+  const s = Math.max(1, Math.ceil(ms / 1000)); if (s <= 90) return `${s} ${s === 1 ? 'segundo' : 'segundos'}`;
+  const m = Math.ceil(s / 60), h = Math.floor(m / 60); return !h ? `${m} minutos` : m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+export function textoLimite({ codigo, hasta }, ahora = Date.now()) {
+  const cual = { ocupada: 'Límite por minuto de la IA gratis.', limite_dia: 'Límite diario de la IA gratis.', tope: 'Ya usaste tus 20 análisis de hoy.' }[codigo];
+  if (!hasta) return `${cual} No sé cuánto falta: probá más tarde.`;
+  if (hasta <= ahora) return `${cual} Ya podés probar de nuevo.`;
+  return `${cual} ${codigo === 'ocupada' ? 'Faltan' : 'Vas a poder analizar de nuevo en'} ${falta(hasta - ahora)}${hasta - ahora > 90e3 ? ` (a las ${horaLocal(new Date(hasta))})` : ''}.`;
+}

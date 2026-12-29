@@ -1,6 +1,6 @@
 // Supabase es la única fuente de verdad. IndexedDB guarda solo lo que todavía no se pudo enviar.
 import { SUPABASE_URL, SUPABASE_CLAVE_PUBLICA } from './config.js';
-import { uuid } from './calculo.js';
+import { uuid, LIMITES, textoLimite } from './calculo.js';
 
 const CLAVE_SESION = 'comidas-sesion';
 export const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_CLAVE_PUBLICA, {
@@ -51,6 +51,10 @@ export async function analizar({ imagen = null, texto = '', nota = '', receta = 
   } catch { throw new ErrorDatos('red', 'Se cortó la conexión.'); }
   if (r.ok) return { ...j, alimentos: j.alimentos.map(conId) };
   if (r.status === 401) throw new ErrorDatos('sesion', 'Tu sesión venció. Entrá de nuevo.');
+  if (LIMITES.includes(j.error)) {
+    const limite = { codigo: j.error, hasta: j.espera > 0 ? Date.now() + j.espera * 1000 : 0 };
+    throw Object.assign(new ErrorDatos('ia', textoLimite(limite), j.error), { limite });
+  }
   throw new ErrorDatos('ia', j.mensaje || 'Falló el análisis. Probá de nuevo.', j.error);
 }
 export const conId = (a) => ({ ...a, id: uuid() });
@@ -96,7 +100,7 @@ export async function encolar(comida, extra = {}) {
   await ponerPendiente({ id: comida.id, user: sesionLocal()?.user.id, creado: Date.now(), comida, analizar: false, imagen: null, texto: '', error: '', desde: 0, ...extra });
 }
 export const descartarPendiente = (id) => tx('pendientes', 'readwrite', (s) => s.delete(id));
-export async function reintentarYa(id) { const p = (await pendientes()).find((x) => x.id === id); if (p) await ponerPendiente({ ...p, desde: 0, error: '' }); }
+export async function reintentarYa(id) { const p = (await pendientes()).find((x) => x.id === id); if (p) await ponerPendiente({ ...p, desde: 0, error: '', limite: null }); }
 
 const avisos = { cambio() {}, guardada() {}, sesion() {} };
 export const alEnviar = (a) => Object.assign(avisos, a);
@@ -117,7 +121,7 @@ async function unaVuelta() {
       if (p.analizar) {
         const r = await analizar({ imagen: p.imagen, texto: p.texto, nota: p.comida.nota });
         if (!r.alimentos.length) throw new ErrorDatos('ia', 'La IA no encontró comida. Tocá para cargarla a mano.', 'vacia');
-        const listo = { ...p, analizar: false, imagen: null, error: '', comida: { ...p.comida, alimentos: r.alimentos, revisar: true } };
+        const listo = { ...p, analizar: false, imagen: null, error: '', limite: null, comida: { ...p.comida, alimentos: r.alimentos, revisar: true } };
         if (!(await siSigueIgual(p.id, p.comida.version, listo))) continue;
         p = listo; avisos.cambio();
       }
@@ -130,8 +134,8 @@ async function unaVuelta() {
       if (!(e instanceof ErrorDatos)) throw e;
       if (e.tipo === 'red') break;
       if (e.tipo === 'sesion') { avisos.sesion(); break; }
-      const espera = { ocupada: 70e3, tope: 3600e3, sin_clave: 3600e3, clave: 3600e3, saldo: 3600e3, vacia: 1e12 }[e.codigo] ?? (e.tipo === 'ia' ? 120e3 : 600e3);
-      await siSigueIgual(p.id, p.comida.version, { ...p, error: e.message, desde: Date.now() + espera });
+      const espera = { ocupada: 70e3, limite_dia: 1800e3, tope: 3600e3, sin_clave: 3600e3, clave: 3600e3, saldo: 3600e3, vacia: 1e12 }[e.codigo] ?? (e.tipo === 'ia' ? 120e3 : 600e3);
+      await siSigueIgual(p.id, p.comida.version, { ...p, error: e.message, limite: e.limite ?? null, desde: e.limite?.hasta || Date.now() + espera });
       avisos.cambio();
     }
   }

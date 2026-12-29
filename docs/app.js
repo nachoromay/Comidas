@@ -1,6 +1,6 @@
 import { sb, sesionLocal, leerDia, guardarMetas, guardarPeso, guardarPlato, exportar, analizar, conId, pendientes, encolar, descartarPendiente, reintentarYa, enviar, alEnviar, leerBorrador, ponerBorrador, quitarBorrador, prepararFoto } from './datos.js';
 import { SECCIONES, nombreTipo, minutos, tipoPorHora, repartir, atrasoMerienda, FACILES, porcion, ritmo, ajustar } from './plan.js';
-import { valores, sumar, f0, f1, f2, aNumero, fechaLocal, horaLocal, zonaLocal, nombreDia, uuid } from './calculo.js';
+import { valores, sumar, f0, f1, f2, aNumero, fechaLocal, horaLocal, zonaLocal, nombreDia, uuid, textoLimite } from './calculo.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const pantalla = $('#pantalla'), hoja = $('#hoja'), hoja2 = $('#hoja2'), aviso = $('#aviso'), archivo = $('#archivo');
@@ -109,7 +109,7 @@ function fila({ c, estado, p }) {
   return `<li><button class="fila" data-a="abrir" data-id="${c.id}">
     ${c.foto ? `<img src="${esc(c.foto)}" alt="" width="52" height="52">` : ''}
     <span class="texto"><strong>${esc(titulo(c))}</strong>
-      <span class="tenue">${c.alimentos.length ? macrosDe(c.alimentos) : esc(p?.error || 'Se analiza cuando vuelva internet')}</span>
+      <span class="tenue">${c.alimentos.length ? macrosDe(c.alimentos) : esc(p?.limite ? textoLimite(p.limite) + ' Se reintenta solo.' : p?.error || 'Se analiza cuando vuelva internet')}</span>
       <span class="pie"><span>${c.fecha !== E.hoy ? esc(nombreDia(c.fecha)) + ', ' : ''}${esc(c.hora)}</span>${chapa}${c.revisar && c.alimentos.length ? '<span class="chapa rev">Para revisar</span>' : ''}</span>
       ${p?.error && c.alimentos.length ? `<span class="malo">${esc(p.error)}</span>` : ''}
     </span></button></li>`;
@@ -226,16 +226,17 @@ archivo.addEventListener('change', async () => {
 });
 
 const elegirTipo = () => `<div class="tipos" role="group" aria-label="Sección">${SECCIONES.map((s) => `<button data-a="tipo" data-t="${s.id}" aria-pressed="${ed.comida.tipo === s.id}">${s.nombre}</button>`).join('')}</div>`;
-function verPrevia(error = '') {
+function verPrevia(error = '', limite = null) {
+  ed.limite = limite;
   if (ed.modo === 'plato') return verReceta(error);
-  const conFoto = !!ed.imagen;
+  const conFoto = !!ed.imagen, sinCupo = limite && limite.codigo !== 'ocupada';   // por minuto son segundos: conviene reintentar
   abrir(hoja, `${barraHoja(btnCancelar('cancelar'), 'Nueva comida')}
     <div class="cuerpo">${elegirTipo()}${conFoto ? `<img class="foto" src="${ed.imagen}" alt="Foto de la comida">` : ''}
       <label class="etiqueta" for="previa-texto">${conFoto ? 'Nota (opcional)' : '¿Qué comiste y cuánto?'}</label>
       <textarea id="previa-texto" rows="${conFoto ? 2 : 4}" maxlength="${conFoto ? 500 : 1000}" placeholder="${conFoto ? 'Por ejemplo: con una cucharada de aceite' : 'Por ejemplo: dos tazas de arroz, una lata de atún al agua y una banana'}">${esc(conFoto ? ed.comida.nota : ed.texto)}</textarea>
       ${error ? `<p class="malo" role="alert">${esc(error)}</p>` : ''}</div>
-    <footer class="pie-hoja"><button class="principal ancho" data-a="analizar">Analizar</button>
-      <div class="dos"><button class="chico" data-a="a-mano">Cargar a mano</button><button class="chico" data-a="dejar-pendiente">Más tarde</button></div></footer>`);
+    <footer class="pie-hoja">${sinCupo ? '<button class="principal ancho" data-a="a-mano">Cargar a mano</button>' : '<button class="principal ancho" data-a="analizar">Analizar</button>'}
+      <div class="dos">${sinCupo ? '<button class="chico" data-a="analizar">Analizar de nuevo</button>' : '<button class="chico" data-a="a-mano">Cargar a mano</button>'}<button class="chico" data-a="dejar-pendiente">Más tarde</button></div></footer>`);
   if (!conFoto) $('#previa-texto').focus();
 }
 function verReceta(error = '') {
@@ -252,6 +253,7 @@ function leerPrevia() { if ($('#re-nombre')) ed.comida.nombre = $('#re-nombre').
 async function hacerAnalisis() {
   leerPrevia();
   if (!ed.imagen && !ed.texto) return verPrevia(ed.modo === 'plato' ? 'Escribí los ingredientes.' : 'Escribí qué comiste.');
+  if (ed.limite) verPrevia();                                                   // vuelve a los botones normales
   const b = $('[data-a="analizar"]'), mio = ed, plato = ed.modo === 'plato'; b.disabled = true; b.innerHTML = '<i class="gira"></i>Analizando…'; for (const x of hoja.querySelectorAll('.pie-hoja .chico')) x.hidden = true;
   const paciencia = setTimeout(() => { if (b.isConnected) b.innerHTML = '<i class="gira"></i>La IA gratis está ocupada, espero…'; }, 12000);
   try {
@@ -264,17 +266,17 @@ async function hacerAnalisis() {
     if (ed !== mio) return;
     if (e.tipo === 'red') return plato ? verPrevia('Sin conexión. Probá de nuevo o cargala a mano.') : dejarPendiente();
     if (e.tipo === 'sesion') return sinSesion();
-    verPrevia(e.message);
+    verPrevia(e.message, e.limite);
   } finally { clearTimeout(paciencia); }
 }
 async function dejarPendiente() {
   leerPrevia();
   if (!ed.imagen && !ed.texto) return verPrevia('Escribí qué comiste.');
-  const { comida, imagen, texto } = ed;
-  try { await encolar({ ...comida, version: Date.now() }, { analizar: true, imagen, texto }); }
+  const { comida, imagen, texto } = ed, limite = ed.limite?.hasta > Date.now() ? ed.limite : null;
+  try { await encolar({ ...comida, version: Date.now() }, { analizar: true, imagen, texto, ...(limite && { limite, desde: limite.hasta, error: textoLimite(limite) }) }); }
   catch { return verPrevia('El teléfono no me dejó guardarla. No cierres esta pantalla y probá de nuevo.'); }
   await olvidar(); cerrarTodo(); await refrescarPend(); pintar();
-  avisar('Pendiente. Se analiza y se guarda cuando haya internet.'); enviar();
+  avisar(limite ? 'Pendiente. Se analiza sola cuando se renueve el límite, con la app abierta.' : 'Pendiente. Se analiza y se guarda cuando haya internet.'); enviar();
 }
 
 // ═════════ Corregir ═════════
@@ -561,7 +563,7 @@ const acciones = {
   abrir: async (b) => {
     const x = listaDelDia().find((y) => y.c.id === b.dataset.id); if (!x) return;
     if (x.p?.analizar) {
-      if (navigator.onLine && x.p.error && x.p.desde < Date.now() + 1e11) { await reintentarYa(x.c.id); avisar('Reintentando…'); await enviar(); await refrescarPend(); pintar(); if (!E.pend.some((p) => p.id === x.c.id && p.analizar)) return; }
+      if (navigator.onLine && x.p.error && x.p.desde < Date.now() + 1e11 && !(x.p.limite?.hasta > Date.now())) { await reintentarYa(x.c.id); avisar('Reintentando…'); await enviar(); await refrescarPend(); pintar(); if (!E.pend.some((p) => p.id === x.c.id && p.analizar)) return; }
       ed = { modo: 'comida', etapa: 'editar', comida: structuredClone(x.c), imagen: x.p.imagen, texto: x.p.texto, preguntas: [], resueltas: {}, nueva: false, original: x.c };
     } else ed = { modo: 'comida', etapa: 'editar', comida: structuredClone(x.c), imagen: null, texto: '', preguntas: [], resueltas: {}, nueva: false, original: x.c };
     verEditor();
