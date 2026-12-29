@@ -1,0 +1,22 @@
+import { repartir, tipoPorHora, atrasoMerienda, ritmo, ajustar, porcion, FACILES, SECCIONES } from '../docs/plan.js';
+import { sumar } from '../docs/calculo.js';
+let mal = 0; const ok = (n, c, x = '') => { console.log((c ? 'ok    ' : 'FALLA ') + n + (x !== '' ? `  [${x}]` : '')); if (!c) mal++; };
+const M = { kcal: 3400, prot: 160, carb: 490, gras: 90 }, cero = { kcal: 0, prot: 0, carb: 0, gras: 0 }, S = (...x) => new Set(x);
+for (const k of ['kcal', 'prot', 'carb', 'gras']) ok(`el reparto suma la meta de ${k}`, SECCIONES.reduce((a, s) => a + s.base[k], 0) === M[k]);
+let r = repartir(M, cero, S(), 8 * 60); ok('a la mañana: el plan tal cual', r.secciones.desayuno.kcal === 650 && r.secciones.cena.prot === 40 && r.sinLugar === 0);
+r = repartir(M, cero, S(), 13 * 60); ok('desayuno salteado: se reparte y sigue sumando 3.400', r.secciones.desayuno.estado === 'salteada' && Math.abs(['almuerzo', 'merienda', 'snacks', 'cena'].reduce((a, s) => a + r.secciones[s].kcal, 0) - 3400) <= 20, r.secciones.almuerzo.kcal);
+r = repartir(M, { kcal: 600, prot: 25, carb: 90, gras: 15 }, S('desayuno'), 21 * 60); ok('de noche con mucho atraso: no manda todo a la cena', r.secciones.cena.kcal === 1050 && r.sinLugar > 1000, `cena ${r.secciones.cena.kcal}, sin lugar ${r.sinLugar}`);
+r = repartir(M, { kcal: 3600, prot: 170, carb: 500, gras: 95 }, S('desayuno', 'almuerzo'), 17 * 60); ok('si ya llegaste no pide más', r.secciones.cena.kcal === 0);
+ok('horarios', [2, 11, 14, 18, 22].map((h) => tipoPorHora(h * 60)).join() === 'snacks,desayuno,almuerzo,merienda,cena');
+ok('merienda baja: avisa', atrasoMerienda(M, { ...cero, kcal: 900 }, S('almuerzo'), 17 * 60) === 700 && atrasoMerienda(M, { ...cero, kcal: 1500 }, S(), 17 * 60) === 0 && atrasoMerienda(M, cero, S(), 11 * 60) === 0 && atrasoMerienda(M, cero, S('merienda'), 17 * 60) === 0);
+for (const f of FACILES) { const t = sumar(f.alimentos); console.log('      ' + f.nombre, t); ok('entre 400 y 600 kcal y con proteína', t.kcal >= 400 && t.kcal <= 600 && t.prot >= 18); }
+const P = (dias, kg) => ({ fecha: new Date(Date.parse('2027-02-28T12:00:00Z') - dias * 864e5).toISOString().slice(0, 10), kg }), hoy = '2027-02-28';
+ok('peso: sin datos no opina', ritmo([P(0, 80), P(1, 80)], hoy) === null && ritmo([P(0, 80), P(15, 79)], hoy) === null);
+ok('peso: sube 0,1/semana -> +150', ritmo([P(0, 79.3), P(3, 79.1), P(14, 79), P(17, 79)], hoy).cambio === 150);
+ok('peso: sube 0,3/semana -> no tocar', ritmo([P(0, 79.9), P(3, 79.9), P(21, 79), P(23, 79)], hoy).cambio === 0);
+ok('peso: sube 0,6/semana -> -150', ritmo([P(0, 80.2), P(3, 80.2), P(14, 79), P(17, 79)], hoy).cambio === -150);
+ok('peso: límites 0,2 y 0,4 no tocan', ritmo([P(0, 79.4), P(1, 79.4), P(14, 79), P(15, 79)], hoy).cambio === 0 && ritmo([P(0, 79.8), P(1, 79.8), P(14, 79), P(15, 79)], hoy).cambio === 0);
+ok('peso: después de ajustar espera 3 semanas', ritmo([P(0, 79), P(1, 79), P(14, 79), P(15, 79)], hoy, '2027-02-14').cambio === 0);
+const a = ajustar(M, 150); ok('el ajuste va a los carbohidratos', a.kcal === 3550 && a.carb === 528 && a.prot === 160 && a.gras === 90);
+ok('receta: porción', porcion([{ cantidad: 1, gramos: 500 }], 1 / 4)[0].gramos === 125 && porcion([{ cantidad: 1, gramos: 500 }], 1 / 4)[0].cantidad === 0.25);
+process.exit(mal ? 1 : 0);

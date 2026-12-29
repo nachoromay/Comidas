@@ -3,7 +3,7 @@
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { createHmac, createHash, randomBytes, randomUUID } from 'node:crypto'; import pg from 'pg';
 const raiz = path.resolve(import.meta.dirname, '..'), pool = new pg.Pool({ host: '/tmp/pgc', port: 5544, user: 'postgres', database: 'comidas' });
 const SECRETO = randomBytes(32), b64 = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
-export const control = { duracion: 3600, cortar: 0, guardados: 0, caido: false, registro: [] };
+export const control = { duracion: 3600, cortar: 0, guardados: 0, caido: false, demora: 0, registro: [] };
 const firmar = (c) => { const t = b64({ alg: 'HS256', typ: 'JWT' }) + '.' + b64(c); return t + '.' + createHmac('sha256', SECRETO).update(t).digest('base64url'); };
 const SERVICIO = firmar({ role: 'service_role', exp: 4e9 });
 function leer(tok) { const [h, c, f] = (tok || '').split('.'); if (!f || createHmac('sha256', SECRETO).update(h + '.' + c).digest('base64url') !== f) return null; const j = JSON.parse(Buffer.from(c, 'base64url')); return j.exp > Date.now() / 1000 ? j : null; }
@@ -28,6 +28,7 @@ http.createServer(async (req, res) => {
     if (u.pathname === '/auth/v1/logout') return out(204);
     if (u.pathname.startsWith('/functions/v1/')) { const r = await fetch('http://localhost:8001/', { method: req.method, headers: { authorization: req.headers.authorization || '', 'content-type': 'application/json' }, body: cuerpo }); const t = await r.text(); res.writeHead(r.status, { ...cors, 'content-type': 'application/json' }); return res.end(t); }
     if (u.pathname.startsWith('/rest/v1/')) {
+      if (control.demora && u.pathname.endsWith('/guardar_comida')) await new Promise((r) => setTimeout(r, control.demora));
       if (tok && !tok.startsWith('sb_') && !c) return out(401, { code: 'PGRST301', message: 'JWT expired' });
       const rol = c?.role ?? 'anon', cli = await pool.connect();
       try { await cli.query('begin'); await cli.query(`set local role ${rol}`); await cli.query("select set_config('request.jwt.claims',$1,true)", [JSON.stringify(c ?? { role: 'anon' })]);

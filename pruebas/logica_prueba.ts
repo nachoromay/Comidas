@@ -1,4 +1,4 @@
-import { analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA } from "../supabase/functions/analizar/logica.ts";
+import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA } from "../supabase/functions/analizar/logica.ts";
 let mal = 0; const ok = (n: string, c: boolean) => { console.log((c ? "ok   " : "FALLA") + " " + n); if (!c) mal++; };
 const F = (fdc_id: number, nombre: string, estado: string, kcal: number, prot: number, carb: number, gras: number) => ({ fdc_id, nombre, estado, kcal, prot, carb, gras });
 const base = [
@@ -29,15 +29,32 @@ ok("milanesa -> estimado", id(it("Beef, breaded cutlet, fried", "cocido", 270, 1
 ok("macros mandan si las kcal no cierran", limpiarItem({ nombre: "a", gramos: 10, prot_100: 20, carb_100: 20, gras_100: 10, kcal_100: 5 })!.kcal_100 === 250);
 ok("descarta sin gramos", limpiarItem({ nombre: "a", gramos: "", prot_100: 1, carb_100: 1, gras_100: 1, kcal_100: 5 }) === null);
 ok("valida JPEG", typeof validarEntrada({ imagen: "iVBORw0KGgo=" }) === "string" && typeof validarEntrada({ imagen: "/9j/4AAQ" }) === "object");
-const A = (usda: string, o = {}) => ({ nombre: "Arroz blanco cocido", cantidad: 1, medida: "taza", gramos: 160, estado: "cocido", confianza: "media", usda, kcal_100: 130, prot_100: 2.7, carb_100: 28, gras_100: .3, ...o });
-const buena = JSON.stringify({ alimentos: [A("Rice, white, long-grain, regular, cooked"), A("", { nombre: "Salsa rara" })], preguntas: [1, 2, 3].map((n) => ({ texto: "¿Aceite? " + n, opciones: [{ texto: "Nada", alimento: null }, { texto: "1 cucharada", alimento: { nombre: "Aceite de oliva", cantidad: 1, medida: "cucharada", gramos: 14, estado: "", confianza: "media", usda: "Oil, olive", kcal_100: 884, prot_100: 0, carb_100: 0, gras_100: 100 } }] })) });
+paraPruebas(() => Promise.resolve());
+const A = (usda: string, n = "Arroz blanco cocido") => [n, 1, "taza", 160, "cocido", "media", usda, 130, 2.7, 28, .3];
+const buena = JSON.stringify({ a: [A("Rice, white, long-grain, regular, cooked"), A("", "Salsa rara")], p: [1, 2, 3].map((n) => ["¿Aceite? " + n, ["Nada"], ["2 cucharadas", "aceite", 28], ["algo", "inventado", 5]]) });
 const buscar = () => Promise.resolve(base as any);
 const pide = (resps: (string | number)[], ver?: (u: string, b: any, h: any) => void) => { let i = 0; return ((u: string, o: any) => { ver?.(u, JSON.parse(o.body), o.headers); const r = resps[i++]; if (typeof r === "number") return Promise.resolve(new Response("{}", { status: r })); return Promise.resolve(Response.json(u.includes("groq") ? { choices: [{ message: { content: r } }] } : { content: [{ type: "thinking", thinking: "" }, { type: "text", text: r }] })); }) as any; };
-let r = await analizar({ groq: "k" }, pide([buena], (u, b) => ok("Groq: modelo y JSON", u.includes("groq") && b.model === "qwen/qwen3.8-27b" && b.response_format.type === "json_object")), buscar, { imagen: "/9j/AA", texto: "", nota: "" });
+let r = await analizar({ groq: "k" }, pide([buena], (u, b) => ok("Groq: modelo y JSON", u.includes("groq") && b.model === "qwen/qwen3.8-27b" && b.max_completion_tokens < 1000)), buscar, { imagen: "/9j/AA", texto: "", nota: "" });
 ok("usda y estimado marcados", r.alimentos[0].fuente === "usda" && r.alimentos[0].kcal_100 === 130 && r.alimentos[1].fuente === "estimado");
-ok("máximo 2 preguntas y opción con aceite USDA", r.preguntas.length === 2 && r.preguntas[0].opciones[1].alimento.usda_id === 8 && r.preguntas[0].opciones[0].alimento === null);
+ok("máximo 2 preguntas y opción con aceite USDA", r.preguntas.length === 2 && r.preguntas[0].opciones.length === 2 && r.preguntas[0].opciones[1].alimento.usda_id === 8 && r.preguntas[0].opciones[1].alimento.cantidad === 2 && r.preguntas[0].opciones[1].alimento.medida === "cucharada" && r.preguntas[0].opciones[0].alimento === null);
 r = await analizar({ claude: "k", groq: "k" }, pide([buena], (u, b, h) => ok("Con clave de Claude usa claude-sonnet-5-6", u.includes("anthropic") && b.model === "claude-sonnet-5-6" && h["x-api-key"] === "k")), buscar, { imagen: null, texto: "arroz", nota: "" });
 r = await analizar({ groq: "k" }, pide(["perdón, no sé", buena]), buscar, { imagen: null, texto: "arroz", nota: "" }); ok("reintenta una vez si no es JSON", r.alimentos.length === 2);
+{ let n = 0; const p429 = ((_u: string) => { n++; return Promise.resolve(n < 3 ? new Response('{"error":{"message":"Please try again in 10.3s."}}', { status: 429 }) : Response.json({ choices: [{ message: { content: buena } }] })); }) as any;
+  r = await analizar({ groq: "k" }, p429, buscar, { imagen: null, texto: "a", nota: "" }); ok("si Groq pide esperar, espera y reintenta solo", n === 3 && r.alimentos.length === 2); }
+ok("extra desconocido -> no se inventa", extra("ketchup raro", 10, "1 cucharada") === null && extra("Mantequilla de maní", 16, "1 cucharada")!.kcal_100 === 589);
 for (const [resps, cod] of [[["x", "y"], "respuesta"], [[429], "ocupada"], [[401], "clave"]] as any) { let c = ""; try { await analizar({ groq: "k" }, pide(resps), buscar, { imagen: null, texto: "a", nota: "" }); } catch (e) { c = (e as ErrorIA).codigo; } ok("error " + cod, c === cod); }
-ok("sin comida -> lista vacía", limpiarRespuesta('{"alimentos":[],"preguntas":[]}').alimentos.length === 0);
+const co = limpiarItem({ nombre: "Pollo", gramos: 100, estado: "cocido", prot_100: 31, carb_100: 0, gras_100: 4, kcal_100: 165 })!;
+ok("pregunta por aceite, salsa o crema si la IA no lo hizo", preguntarGrasa({ alimentos: [co], preguntas: [] }, "").preguntas.length === 1);
+ok("no repite la pregunta ni insiste si la nota lo aclara", preguntarGrasa({ alimentos: [co], preguntas: [{ texto: "¿Con aceite?" }] }, "").preguntas.length === 1 && preguntarGrasa({ alimentos: [co], preguntas: [] }, "sin aceite").preguntas.length === 0);
+ok("fruta o yogur: no pregunta", preguntarGrasa({ alimentos: [{ ...co, estado: "crudo" }], preguntas: [] }, "").preguntas.length === 0);
+r = await analizar({ groq: "k" }, pide([buena], (_u, b) => ok("receta: avisa que va en crudo", b.messages[1].content[0].text.includes("crudo"))), buscar, { imagen: null, texto: "500 g de fideos", nota: "", receta: true }); ok("receta: sin preguntas", r.preguntas.length === 0);
+{ // Respuestas reales de Groq del 29/12/2026
+  const x = limpiarRespuesta('{"a":[["Porridge de avena",1,"taza",250,"cocido","media","Oatmeal, cooked with water",71,2.5,12,1.5],["Banana",1,"unidad",115,"crudo","alta","Bananas, raw",89,1.1,22.8,0.3]]],"p":[["¿Con qué líquido se cocinó la avena?",["Solo agua"],["Con leche","leche",120]]]}');
+  ok("rescata una respuesta real con un corchete de más", x.alimentos.length === 2 && x.preguntas[0].opciones[1].alimento.gramos === 120);
+  const y = limpiarRespuesta('{"a":[["Papas fritas",1,"porción",150,"frito","media","Potatoes, french fries, fried, without salt",312,3.4,41,17],["Milanesa de pollo",1,"unidad",130,"frito","media","Chicken, broilers or fryers, breast, meat only, cooked, fried",270,20,13,15]],"p":[["¿Se agregó aceite?",["No, ya está"],["1 cucharada","aceite",14]]]}');
+  ok("'frito' cuenta como cocido y la milanesa no usa pollo asado", y.alimentos[0].estado === "cocido" && elegirUsda(y.alimentos[1], base) === null && y.preguntas.length === 1);
+  let roto = ""; try { limpiarRespuesta('{"a":[["Arroz",1'); } catch { roto = "sí"; } ok("respuesta cortada -> error, no datos a medias", roto === "sí");
+}
+ok("no pregunta por aceite en la avena", preguntarGrasa({ alimentos: [{ ...co, nombre: "Porridge de avena" }], preguntas: [] }, "").preguntas.length === 0);
+ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.length === 0);
 Deno.exit(mal ? 1 : 0);

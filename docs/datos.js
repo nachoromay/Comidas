@@ -27,19 +27,25 @@ async function rpc(nombre, args) {
 }
 
 export const leerDia = (fecha) => rpc('leer_dia', { p_fecha: fecha });
-export const guardarAjustes = (a) => rpc('guardar_ajustes', { p_kcal_min: a.kcal_min, p_kcal_max: a.kcal_max, p_prot_min: a.prot_min, p_prot_max: a.prot_max });
+export const guardarMetas = (m) => rpc('guardar_metas', { p: m });
+export const guardarPeso = (fecha, kg) => rpc('guardar_peso', { p_fecha: fecha, p_kg: kg });
+export async function guardarPlato(p) {
+  const g = await rpc('guardar_plato', { p });
+  if (g?.id !== p.id || g.version < p.version) throw new ErrorDatos('red', 'Supabase no confirmó el guardado.');
+  return g;
+}
 export const exportar = () => rpc('exportar');
 
-export async function analizar({ imagen = null, texto = '', nota = '' }) {
+export async function analizar({ imagen = null, texto = '', nota = '', receta = false }) {
   let token;
   try { token = (await sb.auth.getSession()).data.session?.access_token; } catch { /* sin red */ }
   if (!token) throw new ErrorDatos(sesionLocal() ? 'red' : 'sesion', 'No hay conexión.');
   let r, j;
   try {
     r = await fetch(`${SUPABASE_URL}/functions/v1/analizar`, {
-      method: 'POST', signal: AbortSignal.timeout(100000),
+      method: 'POST', signal: AbortSignal.timeout(140000),
       headers: { authorization: `Bearer ${token}`, apikey: SUPABASE_CLAVE_PUBLICA, 'content-type': 'application/json' },
-      body: JSON.stringify({ imagen, texto, nota }),
+      body: JSON.stringify({ imagen, texto, nota, receta }),
     });
     j = await r.json();
   } catch { throw new ErrorDatos('red', 'Se cortó la conexión.'); }
