@@ -55,7 +55,7 @@ with sync_playwright() as pw:
     p.locator('.alimentos li').nth(2).locator('[data-a=quitar]').click(); ok('quitar alimento', p.locator('.alimentos li').count()==3)
     p.click('[data-a=agregar]'); p.fill('#ag-texto','una banana'); p.click('[data-a=ag-buscar]'); p.wait_for_selector('.alimentos li:nth-child(4)'); ok('agregar alimento por texto', 'Banana' in p.inner_text('.alimentos'))
     total=p.inner_text('#ed-total strong'); p.click('[data-a=guardar]'); p.wait_for_selector('.chapa.ok'); hasta(p,"document.querySelector('#aviso').innerText.includes('Guardado')"); p.wait_for_timeout(300)
-    p.screenshot(path=f'{CAP}/4-hoy.png'); ok('el total de la pantalla es el que se corrigió', f"{int(sumas(p)['kcal'])}"==''.join(x for x in total if x.isdigit()), total)
+    p.screenshot(path=f'{CAP}/4-hoy.png'); ok('el total de la pantalla es el que se corrigió', f"{int(sumas(p)['kcal'])}"==''.join(x for x in total.split('kcal')[0] if x.isdigit()), total)
     # 5. sumas: pantalla = suma de alimentos = cuenta de la base
     s=sumas(p); q=sql("select sum(kcal)||'|'||sum(prot)||'|'||sum(carb)||'|'||sum(gras) from comida_alimentos").split('|'); ok('5. suma del día = suma de los alimentos en la base', [float(s[k]) for k in ('kcal','prot','carb','gras')]==[float(x) for x in q], f'{s} / {q}')
     # 1. cerrar y abrir
