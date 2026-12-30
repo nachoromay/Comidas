@@ -332,7 +332,7 @@ function filaAlimento(a) {
   return `<li data-id="${a.id}"><div class="linea"><strong>${esc(a.nombre)}</strong><button class="quitar" data-a="quitar" aria-label="Quitar ${esc(a.nombre)}">${ico(I.x, 18)}</button></div>
     <div class="linea ajuste"><div class="paso"><button data-a="menos" aria-label="Menos ${esc(a.nombre)}">${ico(I.menos, 18)}</button><span class="cant">${esc(cuanto(a))}</span><button data-a="mas" aria-label="Más ${esc(a.nombre)}">${ico(I.mas, 18)}</button></div>
     <label class="gr"><input inputmode="decimal" data-gramos value="${sinMiles(a.gramos)}" aria-label="Gramos de ${esc(a.nombre)}"> g</label></div>
-    <div class="linea"><span class="vals">${textoValores(v)}</span><span class="chapas">${origen}${extra}</span></div>${a.rango ? `<span class="rango tenue">No es seguro: entre ${f0(a.rango[0])} y ${f0(a.rango[1])} g</span>` : ''}</li>`;
+    <div class="linea"><span class="vals">${textoValores(v)}</span><span class="chapas">${origen}${extra}</span></div>${a.rango ? `<span class="rango tenue">Puede ser entre ${f0(a.rango[0])} y ${f0(a.rango[1])} g</span>` : ''}</li>`;
 }
 const textoValores = (v) => `≈ ${f0(v.kcal)} kcal, ${f1(v.prot)} g prot.`;
 function totalEditor() {

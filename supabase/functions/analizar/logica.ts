@@ -84,7 +84,14 @@ const CAMPOS = ["nombre", "cantidad", "medida", "gramos", "estado", "confianza",
 const CAMPOS_FOTO = ["nombre", "donde", "diametro", "tapa", "alto", "tamano", "min", "gramos", "max", ...CAMPOS.slice(1, 3), ...CAMPOS.slice(4)];
 export function limpiarItem(x: any): Item | null {
   if (!x || typeof x !== "object") return null;
-  if (Array.isArray(x)) { const v = x; x = Object.fromEntries((v.length > 14 ? CAMPOS_FOTO : CAMPOS).map((c, i) => [c, v[i]])); }
+  if (Array.isArray(x)) {
+    let v = x; const foto = v.length > 14;
+    if (foto) { // a veces se saltea la medida: se acomoda mirando dónde quedó la confianza
+      const k = v.findIndex((c: unknown, i: number) => i > 9 && /^(alta|media|baja)$/.test(String(c)));
+      if (k > 9) v = [...v.slice(0, 10), k > 11 ? v[10] : "", v[k - 1], ...v.slice(k)];
+    }
+    x = Object.fromEntries((foto ? CAMPOS_FOTO : CAMPOS).map((c, i) => [c, v[i]]));
+  }
   const nombre = txt(x.nombre, 120), gramos = num(x.gramos, 0, 5000, 1);
   const prot = num(x.prot_100, 0, 100, 2), carb = num(x.carb_100, 0, 100, 2), gras = num(x.gras_100, 0, 100, 2);
   let kcal = num(x.kcal_100, 0, 950, 1);
@@ -100,10 +107,16 @@ export function limpiarItem(x: any): Item | null {
   };  return x.min === undefined ? item : pesar(item, x);
 }
 
-/** Pasa lo que midió la IA en la foto a gramos, y deja un rango solo cuando duda. */
+/**
+ * Deja un rango cuando la IA duda. Se queda corta con su propia duda: en los 27 platos pesados de ajuste (30/12/2026)
+ * su rango contenía el peso real en 12. Por eso se abre 1,5 veces para abajo y 2 para arriba (casi siempre erra por poco).
+ */
 export function pesar(item: Item, x: any): Item {
   const min = num(x.min, 0, 5000, 0), max = num(x.max, 0, 5000, 0);
-  if (min && max && min <= item.gramos && max >= item.gramos && item.confianza !== "alta" && max / min >= 1.25) item.rango = [min, max];
+  if (min && max && min <= item.gramos && max >= item.gramos && item.confianza !== "alta" && max / min >= 1.15) {
+    const cinco = (g: number) => Math.round(g / 5) * 5;
+    item.rango = [Math.max(5, cinco(item.gramos - 1.5 * (item.gramos - min))), Math.min(5000, cinco(item.gramos + 2 * (max - item.gramos)))];
+  }
   return item;
 }
 

@@ -73,4 +73,15 @@ ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.l
   const T = (codigo: string, s: number) => textoLimite({ codigo, hasta: 1e12 + s * 1000 }, 1e12);
   ok("textos de los tres límites", /por minuto.*Faltan 41 segundos\.$/.test(T("ocupada", 41)) && /diario.*19 minutos \(a las \d\d:\d\d\)/.test(T("limite_dia", 1129)) && /20 análisis.*4 h 20 min/.test(T("tope", 15600)), T("limite_dia", 1129));
 }
+{ // Fotos: respuestas reales del 30/12/2026
+  const f = (a: string) => limpiarRespuesta(`{"r":"plato 26 cm","a":[${a}],"p":[]}`).alimentos[0];
+  const pata = f('["Pata de pollo","plato",26,12,4,2,110,140,180,1,"unidad","cocido","media","Chicken, broilers or fryers, leg, meat only, cooked, roasted",209,26,0,11]');
+  ok("foto: lee gramos, valores y rango", pata.gramos === 140 && pata.kcal_100 === 209 && pata.estado === "cocido" && pata.cantidad === 1 && pata.rango?.join() === "95,220", pata.rango);
+  const corta = f('["Pata de pollo","plato",27,12,6,3,110,140,180,1,"cocido","media","Chicken, broilers or fryers, leg, meat only, cooked, roasted",209,26,0,11]');
+  ok("foto: si falta la medida no corre las calorías de lugar", corta.kcal_100 === 209 && corta.gras_100 === 11 && corta.estado === "cocido" && corta.medida === "porción");
+  ok("foto: si está segura no hay rango", f('["Banana","mesa",18,100,3,3,110,115,125,1,"unidad","crudo","alta","Bananas, raw",89,1.1,23,0.3]').rango === undefined);
+  let usadas = ""; const espia = ((_u: string, o: any) => { usadas = JSON.parse(o.body).messages[0].content; return Promise.resolve(Response.json({ choices: [{ message: { content: '{"a":[],"p":[]}' } }] })); }) as any;
+  await analizar({ groq: "k" }, espia, buscar, { imagen: "data:image/jpeg;base64,AAAA", texto: "", nota: "" }); ok("foto: usa las instrucciones de medir, sin pesos de ejemplo", usadas.includes("perito") && !/taza de arroz|pechuga chica|225/.test(usadas));
+  await analizar({ groq: "k" }, espia, buscar, { imagen: null, texto: "arroz", nota: "" }); ok("texto: sigue con las de antes", usadas.includes("nutricionista"));
+}
 Deno.exit(mal ? 1 : 0);

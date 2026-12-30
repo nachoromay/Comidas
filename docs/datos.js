@@ -153,7 +153,7 @@ export async function prepararFoto(archivo) {
       const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
       const d = c.toDataURL('image/jpeg', calidad); c.width = c.height = 0; return d;
     };
-    const imagen = aJpeg(1024, 0.8); let mini = aJpeg(320, 0.7);
+    const imagen = aJpeg(1536, 0.8); let mini = aJpeg(320, 0.7);
     if (mini.length > 140000) mini = aJpeg(240, 0.5);
     if (!imagen.startsWith('data:image/jpeg')) throw new Error('No pude abrir esa foto. Probá con otra.');
     return { imagen, mini };

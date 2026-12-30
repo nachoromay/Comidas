@@ -44,7 +44,7 @@ with sync_playwright() as pw:
     ok('pregunta por lo que más calorías suma, en tazas','arroz' in t.lower() and all(x in t for x in ('½ taza','1 taza','1½ tazas','2 tazas')),t.replace(chr(10),' | '))
     p.screenshot(path=f'{CAP}/c1-pregunta.png'); ok('botones cómodos',all(e.bounding_box()['height']>=44 for e in p.locator('#cuanto button').all()))
     arroz=p.locator('.alimentos li:has-text("Arroz")'); g=lambda: arroz.locator('[data-gramos]').input_value()
-    ok('muestra un rango cuando duda y no cuando está segura',arroz.locator('.rango').inner_text()=='No es seguro: entre 200 y 300 g' and p.locator('.alimentos li:has-text("Salsa") .rango').count()==0,arroz.locator('.rango').inner_text()); ok('el total también lleva rango','entre' in p.inner_text('#ed-total'),p.inner_text('#ed-total').replace(chr(10),' '))
+    ok('muestra un rango cuando duda y no cuando está segura',arroz.locator('.rango').inner_text()=='Puede ser entre 180 y 360 g' and p.locator('.alimentos li:has-text("Salsa") .rango').count()==0,arroz.locator('.rango').inner_text()); ok('el total también lleva rango','entre' in p.inner_text('#ed-total'),p.inner_text('#ed-total').replace(chr(10),' '))
     p.click('#cuanto [data-n="2"]'); ok('2 tazas -> 320 g y se va la duda',g()=='320' and arroz.locator('.rango').count()==0 and '2 tazas' in arroz.inner_text(),g()); p.screenshot(path=f'{CAP}/c2-elegido.png')
     p.click('#cuanto [data-n="0.5"]'); ok('se puede cambiar de opinión',g()=='80' and p.locator('#cuanto [aria-pressed=true]').count()==1); p.click('[data-a=saltear-cuanto]'); ok('vuelve a lo que midió la foto',g()=='240' and arroz.locator('.rango').count()==1)
     p.click('[data-a=saltear-cuanto]'); ok('se puede saltear',p.locator('#cuanto').count()==0 and g()=='240')
