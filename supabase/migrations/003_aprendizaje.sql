@@ -45,7 +45,10 @@ begin
            coalesce(a->>'confianza','media'), (a->>'kcal_100')::numeric, (a->>'prot_100')::numeric, (a->>'carb_100')::numeric, (a->>'gras_100')::numeric
       from jsonb_array_elements(p->'alimentos') with ordinality as t(a,n);
     if p->>'foto_ia' like 'data:image/jpeg;base64,%' then
-      insert into public.fotos_comida (comida_id, user_id, imagen) values (v_id, v_user, decode(split_part(p->>'foto_ia', ',', 2), 'base64')) on conflict (comida_id) do nothing;
+      begin   -- una foto rota nunca impide guardar la comida
+        insert into public.fotos_comida (comida_id, user_id, imagen) values (v_id, v_user, decode(split_part(p->>'foto_ia', ',', 2), 'base64')) on conflict (comida_id) do nothing;
+      exception when others then raise warning 'foto no guardada: %', sqlerrm;
+      end;
     end if;
   end if;
 

@@ -61,6 +61,11 @@ with sync_playwright() as pw:
     ok('una comida sin revisar no enseña nada',"360" not in sql("select pistas((select id from auth.users limit 1))") and sql("select count(*) from comidas where revisar")=='1')
     p.click('.lista .fila:has(.chapa.rev)'); p.wait_for_selector('#editor'); p.click('[data-a=guardar]'); p.wait_for_timeout(800); ok('al revisarla no se pierde lo que dijo la IA',sql("select count(*) from comidas where ia is null")=='0')
     b.close()
+# una foto rota no impide guardar
+import uuid
+def como(rol,q,claims='{}'): return subprocess.run(['psql','-h','/tmp/pgc','-p','5544','-U','postgres','-d','comidas','-At','-c',f"set role {rol}; set request.jwt.claims='{claims}'; {q}"],capture_output=True,text=True)
+u=sql('select id from auth.users limit 1'); i=str(uuid.uuid4()); mala=json.dumps(dict(id=i,momento='2026-12-30T12:00:00Z',fecha='2026-12-30',hora='09:00',zona='x',version=1,foto_ia='data:image/jpeg;base64,***',alimentos=[dict(id=str(uuid.uuid4()),nombre='Arroz',gramos=100,fuente='estimado',kcal_100=130,prot_100=2,carb_100=28,gras_100=0)]))
+como('authenticated',f"select guardar_comida('{mala}')",json.dumps(dict(sub=u))); ok('una foto rota no impide guardar la comida',sql(f"select count(*)||'|'||(select count(*) from fotos_comida where comida_id='{i}') from comidas where id='{i}'")=='1|0')
 # permisos
 def como(rol,q,claims='{}'): return subprocess.run(['psql','-h','/tmp/pgc','-p','5544','-U','postgres','-d','comidas','-At','-c',f"set role {rol}; set request.jwt.claims='{claims}'; {q}"],capture_output=True,text=True)
 ok('sin sesión no se ven las fotos','denied' in como('anon','select * from fotos_comida').stderr); ok('otro usuario no ve fotos',como('authenticated','select count(*) from fotos_comida','{"sub":"99999999-9999-9999-9999-999999999999"}').stdout.strip().splitlines()[-1]=='0'); ok('nadie las borra ni lee lo aprendido desde el teléfono','denied' in como('authenticated','delete from fotos_comida').stderr and 'denied' in como('authenticated',"select pistas('99999999-9999-9999-9999-999999999999')").stderr)
