@@ -36,7 +36,7 @@ const A = (usda: string, n = "Arroz blanco cocido") => [n, 1, "taza", 160, "coci
 const buena = JSON.stringify({ a: [A("Rice, white, long-grain, regular, cooked"), A("", "Salsa rara")], p: [1, 2, 3].map((n) => ["¿Aceite? " + n, ["Nada"], ["2 cucharadas", "aceite", 28], ["algo", "inventado", 5]]) });
 const buscar = () => Promise.resolve(base as any);
 const pide = (resps: (string | number)[], ver?: (u: string, b: any, h: any) => void) => { let i = 0; return ((u: string, o: any) => { ver?.(u, JSON.parse(o.body), o.headers); const r = resps[i++]; if (typeof r === "number") return Promise.resolve(new Response("{}", { status: r })); return Promise.resolve(Response.json(u.includes("groq") ? { choices: [{ message: { content: r } }] } : { content: [{ type: "thinking", thinking: "" }, { type: "text", text: r }] })); }) as any; };
-let r = await analizar({ groq: "k" }, pide([buena], (u, b) => ok("Groq: modelo y JSON", u.includes("groq") && b.model === "qwen/qwen3.8-27b" && b.max_completion_tokens < 1000)), buscar, { imagen: "/9j/AA", texto: "", nota: "" });
+let r = await analizar({ groq: "k" }, pide([buena, buena], (u, b) => ok("Groq: modelo y JSON", u.includes("groq") && b.model === "qwen/qwen3.8-27b" && b.max_completion_tokens < 1000)), buscar, { imagen: "/9j/AA", texto: "", nota: "" });
 ok("usda y estimado marcados", r.alimentos[0].fuente === "usda" && r.alimentos[0].kcal_100 === 130 && r.alimentos[1].fuente === "estimado");
 ok("máximo 2 preguntas y opción con aceite USDA", r.preguntas.length === 2 && r.preguntas[0].opciones.length === 2 && r.preguntas[0].opciones[1].alimento.usda_id === 8 && r.preguntas[0].opciones[1].alimento.cantidad === 2 && r.preguntas[0].opciones[1].alimento.medida === "cucharada" && r.preguntas[0].opciones[0].alimento === null);
 r = await analizar({ claude: "k", groq: "k" }, pide([buena], (u, b, h) => ok("Con clave de Claude usa claude-sonnet-5-6", u.includes("anthropic") && b.model === "claude-sonnet-5-6" && h["x-api-key"] === "k")), buscar, { imagen: null, texto: "arroz", nota: "" });
@@ -76,12 +76,27 @@ ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.l
 { // Fotos: respuestas reales del 30/12/2026
   const f = (a: string) => limpiarRespuesta(`{"r":"plato 26 cm","a":[${a}],"p":[]}`).alimentos[0];
   const pata = f('["Pata de pollo","plato",26,12,4,2,110,140,180,1,"unidad","cocido","media","Chicken, broilers or fryers, leg, meat only, cooked, roasted",209,26,0,11]');
-  ok("foto: lee gramos, valores y rango", pata.gramos === 140 && pata.kcal_100 === 209 && pata.estado === "cocido" && pata.cantidad === 1 && pata.rango?.join() === "95,220", pata.rango);
+  ok("foto: lee gramos, valores y rango", pata.gramos === 140 && pata.kcal_100 === 209 && pata.estado === "cocido" && pata.cantidad === 1 && pata.medida === "unidad" && pata.usda.startsWith("Chicken") && pata.rango?.join() === "95,220", pata.rango);
   const corta = f('["Pata de pollo","plato",27,12,6,3,110,140,180,1,"cocido","media","Chicken, broilers or fryers, leg, meat only, cooked, roasted",209,26,0,11]');
   ok("foto: si falta la medida no corre las calorías de lugar", corta.kcal_100 === 209 && corta.gras_100 === 11 && corta.estado === "cocido" && corta.medida === "porción");
+  const sinConf = f('["Pan con mermelada","plato",26,18,1.5,2,45,55,70,1,"rebanada","","Pan, white, enriched, with marmalade",260,9,48,3.5]');
+  ok("foto: si falta la confianza tampoco", sinConf.kcal_100 === 260 && sinConf.medida === "rebanada" && sinConf.estado === "" && sinConf.usda.startsWith("Pan"));
+  const bandeja = limpiarRespuesta('{"r":"plato 26 cm","a":[["Avena","plato",26,40,3,3,120,140,160,1,"taza","cocido","media","Buckwheat, cooked",343,13,71,3.3],"Salchichas","plato",26,20,3,3,150,180,220,5,"unidades","cocido","media","Sausage, pork, cooked",293,15,12,25],"Pan","plato",26,30,4,3,90,110,140,1,"unidad","cocido","media","Bread, white, enriched",265,9,49,3.2],"Cheesecake","mesa",10,100,5,3,130,160,200,1,"porcion","","media","Cheesecake, baked",300,8,27,22]],"p":[["¿Con cuánto aceite se cocinó la milanesa?",["Sin aceite"],["1 cucharadita","aceite",5],["1 cucharada","aceite",14]]]}');
+  ok("foto: corchetes comidos -> no se pierde ningún alimento", bandeja.alimentos.map((a) => a.nombre + a.gramos).join() === "Avena140,Salchichas180,Pan110,Cheesecake160" && bandeja.preguntas.length === 1, bandeja.alimentos.length);
+  const pure = limpiarRespuesta('{"r":"plato 25 cm","a":[["Puré de papa","plato",25,10,1,1,15,25,40,1,"cucharada","cocido","media","Potato, puree, prepared without butter or milk",88,2.1,17.4,0.2]]},"p":[["¿Con cuánto aceite o manteca se cocinó el puré?",["Sin aceite"],["1 cucharadita","aceite",5]]]}');
+  ok("foto: llave de más -> igual lee la comida y la pregunta", pure.alimentos[0].gramos === 25 && pure.preguntas.length === 1);
   ok("foto: si está segura no hay rango", f('["Banana","mesa",18,100,3,3,110,115,125,1,"unidad","crudo","alta","Bananas, raw",89,1.1,23,0.3]').rango === undefined);
-  let usadas = ""; const espia = ((_u: string, o: any) => { usadas = JSON.parse(o.body).messages[0].content; return Promise.resolve(Response.json({ choices: [{ message: { content: '{"a":[],"p":[]}' } }] })); }) as any;
-  await analizar({ groq: "k" }, espia, buscar, { imagen: "data:image/jpeg;base64,AAAA", texto: "", nota: "" }); ok("foto: usa las instrucciones de medir, sin pesos de ejemplo", usadas.includes("perito") && !/taza de arroz|pechuga chica|225/.test(usadas));
-  await analizar({ groq: "k" }, espia, buscar, { imagen: null, texto: "arroz", nota: "" }); ok("texto: sigue con las de antes", usadas.includes("nutricionista"));
+  ok("foto: sin comida", limpiarRespuesta('{"r":"","a":[],"p":[]}').alimentos.length === 0);
+  // dos lecturas
+  const M = '{"r":"plato 26 cm","a":[["Pollo","plato",26,15,2,2,80,100,130,1,"unidad","cocido","media","",200,30,0,8.9]],"p":[]}', C = '{"a":[["Pollo",1,"unidad",180,"cocido","media","",200,30,0,8.9]],"p":[]}';
+  const vistas: string[] = []; const ia = (falla = false) => ((_u: string, o: any) => { const i = JSON.parse(o.body).messages[0].content as string, mide = i.includes("perito"); vistas.push(mide ? "mide" : "común");
+    if (falla && !mide) return Promise.resolve(new Response('{"error":{"message":"on tokens per day (TPD). Please try again in 18m48s."}}', { status: 429 }));
+    return Promise.resolve(Response.json({ choices: [{ message: { content: mide ? M : C } }] })); }) as any;
+  let r = await analizar({ groq: "k" }, ia(), buscar, { imagen: "data:image/jpeg;base64,AAAA", texto: "", nota: "" });
+  ok("foto: promedia las dos lecturas (100×1,2 y 180 -> 150)", vistas.join() === "mide,común" && r.alimentos.length === 1 && r.alimentos[0].gramos === 150, [vistas, r.alimentos[0].gramos]);
+  ok("foto: el rango se mueve con el promedio", r.alimentos[0].rango?.join() === "105,240", r.alimentos[0].rango);
+  r = await analizar({ groq: "k" }, ia(true), buscar, { imagen: "data:image/jpeg;base64,AAAA", texto: "", nota: "" });
+  ok("foto: si la segunda lectura no tiene cupo, sirve la primera", r.alimentos[0].gramos === 120);
+  vistas.length = 0; await analizar({ groq: "k" }, ia(), buscar, { imagen: null, texto: "pollo", nota: "" }); ok("texto: una sola lectura, con las instrucciones de siempre", vistas.join() === "común");
 }
 Deno.exit(mal ? 1 : 0);

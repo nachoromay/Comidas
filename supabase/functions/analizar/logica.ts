@@ -85,12 +85,7 @@ const CAMPOS_FOTO = ["nombre", "donde", "diametro", "tapa", "alto", "tamano", "m
 export function limpiarItem(x: any): Item | null {
   if (!x || typeof x !== "object") return null;
   if (Array.isArray(x)) {
-    let v = x; const foto = v.length > 14;
-    if (foto) { // a veces se saltea la medida: se acomoda mirando dónde quedó la confianza
-      const k = v.findIndex((c: unknown, i: number) => i > 9 && /^(alta|media|baja)$/.test(String(c)));
-      if (k > 9) v = [...v.slice(0, 10), k > 11 ? v[10] : "", v[k - 1], ...v.slice(k)];
-    }
-    x = Object.fromEntries((foto ? CAMPOS_FOTO : CAMPOS).map((c, i) => [c, v[i]]));
+    const v = x; x = Object.fromEntries((v.length > 14 ? CAMPOS_FOTO : CAMPOS).map((c, i) => [c, v[i]]));
   }
   const nombre = txt(x.nombre, 120), gramos = num(x.gramos, 0, 5000, 1);
   const prot = num(x.prot_100, 0, 100, 2), carb = num(x.carb_100, 0, 100, 2), gras = num(x.gras_100, 0, 100, 2);
@@ -135,6 +130,9 @@ function leerJson(texto: string): { a: any[]; p: any[] } {
   try { const j = JSON.parse(texto.slice(i, f + 1)); if (Array.isArray(j.a)) return j; } catch { /* sigue con el rescate */ }
   const cad = '"(?:[^"\\\\]|\\\\.)*"', a = (texto.match(new RegExp(`\\[\\s*${cad}(?:\\s*,\\s*(?:${cad}|-?[\\d.]+)){10,17}\\s*\\]`, "g")) ?? []).map((x) => { try { return JSON.parse(x); } catch { return null; } }).filter(Boolean);
   if (!a.length && !/"a"\s*:\s*\[\s*\]/.test(texto)) throw new Error("La IA no devolvió alimentos");
+  return { a, p: leerPreguntas(texto) };
+}
+function leerPreguntas(texto: string): any[] {
   let p: any[] = []; const ini = texto.search(/"p"\s*:\s*\[/);
   if (ini >= 0) {
     const desde = texto.indexOf("[", ini); let nivel = 0, dentro = false;
@@ -143,11 +141,31 @@ function leerJson(texto: string): { a: any[]; p: any[] } {
       if (c === "[") nivel++; else if (c === "]" && --nivel === 0) { try { p = JSON.parse(texto.slice(desde, k + 1)); } catch { p = []; } break; }
     }
   }
-  return { a, p };
+  return p;
 }
 
+/**
+ * Lee lo medido en una foto sin depender de los corchetes: la IA a veces se come uno, o se saltea la medida o la confianza,
+ * y así se perdían alimentos enteros (el 30/12/2026 una bandeja de 8 se leía como 1). Un alimento empieza en: nombre, dónde está, número.
+ */
+export function leerMedidas(texto: string): any[] {
+  const ini = texto.search(/"a"\s*:/); if (ini < 0) return [];
+  const resto = texto.slice(ini + 3), fin = resto.search(/"p"\s*:/), t: (string | number)[] = [];
+  for (const m of (fin < 0 ? resto : resto.slice(0, fin)).matchAll(/"((?:[^"\\]|\\.)*)"|(-?\d+(?:\.\d+)?)/g)) t.push(m[2] !== undefined ? Number(m[2]) : m[1].replace(/\\(.)/g, "$1"));
+  const empieza = (i: number) => typeof t[i] === "string" && /^(plato|bowl|vaso|mesa)$/i.test(String(t[i + 1])) && typeof t[i + 2] === "number", hasta = (i: number, tipo: string) => { while (i < t.length && typeof t[i] === tipo) i++; return i; };
+  const items: any[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (!empieza(i)) continue;
+    const n = hasta(i + 2, "number"), s = hasta(n, "string"), v = hasta(s, "number"), num = t.slice(i + 2, n), cad = t.slice(n, s) as string[], val = t.slice(s, v);
+    if (num.length < 8 || val.length < 4) continue;
+    const es = (re: RegExp) => (c: string) => re.test(c), conf = cad.find(es(/^(alta|media|baja)$/)), sin = cad.filter((c) => c !== conf), estado = /^(cocido|crudo|)$/;
+    const usda = sin.length && !estado.test(sin[sin.length - 1]) && sin[sin.length - 1].length > 12 ? sin.pop() : "";
+    items.push([t[i], t[i + 1], ...num.slice(0, 8), sin.find((c) => !estado.test(c)) ?? "", sin.filter(es(estado)).find(Boolean) ?? "", conf ?? "media", usda, ...val.slice(0, 4)]);
+  }
+  return items;
+}
 export function limpiarRespuesta(texto: string) {
-  const j = leerJson(texto);
+  const medidos = leerMedidas(texto), j = medidos.length ? { a: medidos, p: leerPreguntas(texto) } : leerJson(texto);
   const alimentos = j.a.slice(0, 25).map(limpiarItem).filter(Boolean) as Item[];
   if (j.a.length && !alimentos.length) throw new Error("La IA devolvió alimentos incompletos");
   const preguntas = (Array.isArray(j.p) ? j.p : []).filter(Array.isArray).slice(0, 2).map(([t, ...ops]: any[]) => {
@@ -287,17 +305,38 @@ function errorProveedor(estado: number, cuerpo: string, retryAfter: string | nul
 }
 
 export type Entrada = { imagen: string | null; texto: string; nota: string; receta?: boolean };
+/**
+ * Con foto se hacen dos lecturas y se promedian: una mide el plato (se queda corta, en promedio ×0,83 en 43 platos pesados) y la otra
+ * parte de porciones comunes (no distingue bien los tamaños). Erran por motivos distintos, así que el promedio falla menos que cada una.
+ * Quedan los alimentos de la que mide, y todo el plato se escala para que las calorías sean el promedio.
+ */
+export const AJUSTE_MEDIDA = 1.2;
+const kcalTotal = (a: Item[]) => a.reduce((s, x) => s + x.gramos * x.kcal_100 / 100, 0);
+export function promediar(medida: Item[], comun: Item[] | null): Item[] {
+  const k1 = kcalTotal(medida); if (!k1) return medida;
+  const k2 = comun ? kcalTotal(comun) : 0, f = k2 ? Math.min(2.2, Math.max(0.5, (k2 + AJUSTE_MEDIDA * k1) / 2 / k1)) : AJUSTE_MEDIDA;
+  const g = (x: number) => Math.min(5000, x * f < 20 ? Math.round(x * f) || 1 : Math.round(x * f / 5) * 5);
+  return medida.map((a) => ({ ...a, gramos: g(a.gramos), cantidad: /^(taza|cuchar)/i.test(a.medida) ? Math.max(0.5, Math.round(a.cantidad * f * 2) / 2) : a.cantidad, ...(a.rango && { rango: [g(a.rango[0]), g(a.rango[1])] as [number, number] }) }));
+}
+
 export async function analizar(claves: { claude?: string; groq?: string }, pedir: Pedir, buscar: Buscar, entrada: Entrada, instrucciones = entrada.imagen ? INSTRUCCIONES_FOTO : INSTRUCCIONES) {
   const llamar = claves.claude ? claude.bind(null, claves.claude) : claves.groq ? groq.bind(null, claves.groq) : null;
   if (!llamar) throw new ErrorIA("sin_clave", "Todavía no hay una clave de IA cargada en Supabase.");
+  // Segunda lectura solo con la IA gratis y con foto. Si falla o no hay cupo, alcanza con la primera.
+  const dos = !!entrada.imagen && !claves.claude && instrucciones === INSTRUCCIONES_FOTO; let otra: Promise<Item[] | null> | null = null;
+  const segunda = () => llamar(pedir, entrada.imagen, mensajeUsuario(entrada.texto, entrada.nota, true, entrada.receta), INSTRUCCIONES).then((t) => limpiarRespuesta(t).alimentos).catch(() => null);
   const mensaje = mensajeUsuario(entrada.texto, entrada.nota, !!entrada.imagen, entrada.receta);
   let limpio: ReturnType<typeof limpiarRespuesta> | null = null;
   for (let intento = 0; !limpio; intento++) {
     let crudo: string;
-    try { crudo = await llamar(pedir, entrada.imagen, mensaje, instrucciones); }
+    try { const primera = llamar(pedir, entrada.imagen, mensaje, instrucciones); if (dos) otra ??= segunda(); crudo = await primera; }
     catch (e) { if (e instanceof ErrorIA) throw e; throw new ErrorIA("proveedor", "La IA tardó demasiado. Probá de nuevo."); }
     try { limpio = limpiarRespuesta(crudo); }
     catch (e) { if (intento >= 1) throw new ErrorIA("respuesta", "La IA respondió algo que no se entiende. Probá de nuevo."); console.error("Respuesta inválida:", String(e)); }
+  }
+  if (otra) { // no se la espera más de 10 s: si el límite por minuto la frena, alcanza con la primera
+    let reloj: ReturnType<typeof setTimeout> | undefined; const tope = new Promise<null>((r) => { reloj = setTimeout(() => r(null), 10_000); });
+    limpio.alimentos = promediar(limpio.alimentos, await Promise.race([otra, tope])); clearTimeout(reloj);
   }
   if (entrada.receta) limpio.preguntas = [];
   else if (entrada.imagen) limpio = preguntarGrasa(limpio, entrada.nota);

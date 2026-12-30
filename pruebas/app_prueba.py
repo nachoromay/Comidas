@@ -49,7 +49,7 @@ with sync_playwright() as pw:
     t0=p.inner_text('#ed-total'); p.click('text=1 cucharada'); t1=p.inner_text('#ed-total'); ok('IA elige la sección por la hora (9 h: desayuno)', p.locator('[data-a=tipo][aria-pressed=true]').inner_text()=='Desayuno')
     ok('responder suma el aceite al instante', t0!=t1 and p.locator('.alimentos li').count()==4, t1.split('\n')[0])
     p.click('text=1 cucharadita'); ok('cambiar la respuesta reemplaza, no duplica', p.locator('.alimentos li').count()==4)
-    li=p.locator('.alimentos li').first; li.locator('[data-a=menos]').click(); ok('1,5 → 1 taza ajusta gramos', li.locator('[data-gramos]').input_value()=='160', li.locator('.cant').inner_text())
+    li=p.locator('.alimentos li').first; li.locator('[data-a=menos]').click(); ok('1,5 → 1 taza ajusta gramos', li.locator('[data-gramos]').input_value()=='176,7', li.locator('.cant').inner_text())
     li.locator('[data-gramos]').fill('157,5'); ok('recalcula al escribir', '205 kcal' in li.locator('.vals').inner_text(), li.locator('.vals').inner_text())
     li.locator('[data-gramos]').fill(''); p.click('[data-a=guardar]'); ok('no deja guardar gramos vacíos', p.locator('#editor').count()==1); li.locator('[data-gramos]').fill('157,5')
     p.locator('.alimentos li').nth(2).locator('[data-a=quitar]').click(); ok('quitar alimento', p.locator('.alimentos li').count()==3)
