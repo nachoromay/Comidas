@@ -48,7 +48,9 @@ Deno.serve(async (req) => {
     const quedan = await rpc("usar_analisis", { p_user: user, p_tope: TOPE_DIARIO });
     if (quedan < 0) return fallo(429, "tope", `Ya usaste los ${TOPE_DIARIO} análisis de hoy. Podés cargar la comida a mano.`, { espera: hastaMedianoche() });
     descontado = true;
-    const r = await analizar(claves, fetch, (q) => rpc("buscar_usda", { p_consulta: q }), entrada);
+    // Si no se puede leer lo aprendido, se analiza igual, sin ajuste.
+    const pistas = entrada.imagen && !entrada.receta ? await rpc("pistas", { p_user: user }).catch((e) => { console.error(e); return []; }) : [];
+    const r = await analizar(claves, fetch, (q) => rpc("buscar_usda", { p_consulta: q }), entrada, pistas);
     return responder(200, { ...r, quedan });
   } catch (e) {
     // Si la IA falló, ese intento no te descuenta del día.

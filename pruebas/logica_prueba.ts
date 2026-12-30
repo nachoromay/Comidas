@@ -1,4 +1,4 @@
-import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA, hastaMedianoche, leerLimite } from "../supabase/functions/analizar/logica.ts";
+import { extra, paraPruebas, preguntarGrasa, analizar, conValores, elegirUsda, limpiarItem, limpiarRespuesta, validarEntrada, ErrorIA, hastaMedianoche, leerLimite, factorPara } from "../supabase/functions/analizar/logica.ts";
 // @ts-ignore: es JavaScript de la app
 import { textoLimite } from "../docs/calculo.js";
 let mal = 0; const ok = (n: string, c: boolean) => { console.log((c ? "ok   " : "FALLA") + " " + n); if (!c) mal++; };
@@ -98,5 +98,16 @@ ok("sin comida -> lista vacía", limpiarRespuesta('{"a":[],"p":[]}').alimentos.l
   r = await analizar({ groq: "k" }, ia(true), buscar, { imagen: "data:image/jpeg;base64,AAAA", texto: "", nota: "" });
   ok("foto: si la segunda lectura no tiene cupo, sirve la primera", r.alimentos[0].gramos === 120);
   vistas.length = 0; await analizar({ groq: "k" }, ia(), buscar, { imagen: null, texto: "pollo", nota: "" }); ok("texto: una sola lectura, con las instrucciones de siempre", vistas.join() === "común");
+}
+{ // Aprender de las correcciones
+  const P = (d: number[], nombre = "arroz blanco cocido", usda_id: number | null = 1) => [{ nombre, usda_id, d }], a = { nombre: "Arroz blanco", usda_id: 1 }, ln = Math.log;
+  ok("sin correcciones no ajusta", factorPara(a, []) === 1);
+  ok("ajusta de a poco: 1 corrección +50% -> +20%", Math.abs(factorPara(a, P([ln(1.5)])) - 1.2) < .01, factorPara(a, P([ln(1.5)])));
+  ok("con más correcciones parejas ajusta más", factorPara(a, P([ln(1.5), ln(1.4), ln(1.5), ln(1.6)])) > 1.3);
+  ok("si acertó la mayoría, no toca", factorPara(a, P([0, 0, 0, ln(1.5)])) === 1);
+  ok("si erra para los dos lados, no toca", factorPara(a, P([ln(1.5), ln(.6), ln(1.4)])) === 1);
+  ok("nunca más del doble ni menos de la mitad", factorPara(a, P(Array(12).fill(ln(9)))) === 2 && factorPara(a, P(Array(12).fill(ln(.05)))) === .5);
+  ok("otro alimento no se contagia", factorPara({ nombre: "Pechuga de pollo", usda_id: 2 }, P([ln(1.5), ln(1.5)])) === 1);
+  ok("mismo alimento con otro nombre: por USDA", factorPara({ nombre: "Pollo grillado", usda_id: 7 }, P([ln(.7), ln(.7)], "pechuga a la plancha", 7)) < .85);
 }
 Deno.exit(mal ? 1 : 0);

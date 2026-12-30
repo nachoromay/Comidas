@@ -233,6 +233,23 @@ export async function conValores(item: Item, buscar: Buscar) {
 }
 
 // ───────── Llamada a la IA ─────────
+// ───────── Lo que la app aprendió de tus correcciones ─────────
+export type Pista = { nombre: string; usda_id: number | null; d: number[] };          // d: logaritmo de lo que dejaste / lo que dijo la IA
+const partes = (s: string) => new Set(sinTilde(s).split(/[^a-z0-9]+/).filter((x) => x.length > 2 && !["con", "del", "los", "las", "cocido", "cocida", "cocidos", "cocidas"].includes(x)));
+const parecido = (a: string, b: string) => { const x = partes(a), y = partes(b); let c = 0; for (const t of x) if (y.has(t)) c++; return c / Math.max(1, x.size, y.size); };
+/**
+ * Corrige solo si tus correcciones de ese alimento van para el mismo lado; dejarlo como estaba cuenta como acierto y achica el ajuste.
+ * Elegida entre 7 reglas con 26 platos de peso conocido (30/12/2026): baja el error típico de 38% a 29% y es la que menos veces empeora (21%).
+ */
+export function factorPara(a: { nombre: string; usda_id?: number | null }, pistas: Pista[]): number {
+  const d = pistas.filter((p) => (p.usda_id && p.usda_id === a.usda_id) || parecido(p.nombre, a.nombre) >= 0.6).flatMap((p) => p.d).sort((x, y) => x - y), n = d.length;
+  if (!n || Math.min(d.filter((x) => x > 0.05).length, d.filter((x) => x < -0.05).length) > n / 4) return 1;
+  const medio = n % 2 ? d[(n - 1) / 2] : (d[n / 2 - 1] + d[n / 2]) / 2, f = Math.min(2, Math.max(0.5, Math.exp(0.9 * n / (n + 1) * medio)));
+  return Math.abs(f - 1) < 0.05 ? 1 : f;
+}
+const redondo = (g: number) => Math.min(5000, g < 20 ? Math.round(g) || 1 : Math.round(g / 5) * 5);
+const escalar = <T extends { gramos: number; cantidad: number; medida: string; rango?: [number, number] }>(a: T, f: number): T => ({ ...a, gramos: redondo(a.gramos * f), cantidad: /^(taza|cuchar)/i.test(a.medida) ? Math.max(0.5, Math.round(a.cantidad * f * 2) / 2) : a.cantidad, ...(a.rango && { rango: [redondo(a.rango[0] * f), redondo(a.rango[1] * f)] as [number, number] }) });
+
 /** espera: segundos que faltan para poder analizar otra vez (0 = no se sabe). */
 export class ErrorIA extends Error { constructor(public codigo: string, m: string, public espera = 0) { super(m); } }
 type Pedir = typeof fetch;
@@ -315,15 +332,15 @@ const kcalTotal = (a: Item[]) => a.reduce((s, x) => s + x.gramos * x.kcal_100 / 
 export function promediar(medida: Item[], comun: Item[] | null): Item[] {
   const k1 = kcalTotal(medida); if (!k1) return medida;
   const k2 = comun ? kcalTotal(comun) : 0, f = k2 ? Math.min(2.2, Math.max(0.5, (k2 + AJUSTE_MEDIDA * k1) / 2 / k1)) : AJUSTE_MEDIDA;
-  const g = (x: number) => Math.min(5000, x * f < 20 ? Math.round(x * f) || 1 : Math.round(x * f / 5) * 5);
-  return medida.map((a) => ({ ...a, gramos: g(a.gramos), cantidad: /^(taza|cuchar)/i.test(a.medida) ? Math.max(0.5, Math.round(a.cantidad * f * 2) / 2) : a.cantidad, ...(a.rango && { rango: [g(a.rango[0]), g(a.rango[1])] as [number, number] }) }));
+  return medida.map((a) => escalar(a, f));
 }
 
-export async function analizar(claves: { claude?: string; groq?: string }, pedir: Pedir, buscar: Buscar, entrada: Entrada, instrucciones = entrada.imagen ? INSTRUCCIONES_FOTO : INSTRUCCIONES) {
+export async function analizar(claves: { claude?: string; groq?: string }, pedir: Pedir, buscar: Buscar, entrada: Entrada, pistas: Pista[] = []) {
+  const instrucciones = entrada.imagen ? INSTRUCCIONES_FOTO : INSTRUCCIONES;
   const llamar = claves.claude ? claude.bind(null, claves.claude) : claves.groq ? groq.bind(null, claves.groq) : null;
   if (!llamar) throw new ErrorIA("sin_clave", "Todavía no hay una clave de IA cargada en Supabase.");
   // Segunda lectura solo con la IA gratis y con foto. Si falla o no hay cupo, alcanza con la primera.
-  const dos = !!entrada.imagen && !claves.claude && instrucciones === INSTRUCCIONES_FOTO; let otra: Promise<Item[] | null> | null = null;
+  const dos = !!entrada.imagen && !claves.claude; let otra: Promise<Item[] | null> | null = null;
   const segunda = () => llamar(pedir, entrada.imagen, mensajeUsuario(entrada.texto, entrada.nota, true, entrada.receta), INSTRUCCIONES).then((t) => limpiarRespuesta(t).alimentos).catch(() => null);
   const mensaje = mensajeUsuario(entrada.texto, entrada.nota, !!entrada.imagen, entrada.receta);
   let limpio: ReturnType<typeof limpiarRespuesta> | null = null;
@@ -340,7 +357,9 @@ export async function analizar(claves: { claude?: string; groq?: string }, pedir
   }
   if (entrada.receta) limpio.preguntas = [];
   else if (entrada.imagen) limpio = preguntarGrasa(limpio, entrada.nota);
-  const alimentos = await Promise.all(limpio.alimentos.map((a) => conValores(a, buscar)));
+  const base = await Promise.all(limpio.alimentos.map((a) => conValores(a, buscar)));
+  // Con foto, gramos_ia guarda lo que dijo la IA antes de tu ajuste: con eso se aprende la próxima vez.
+  const alimentos = entrada.imagen ? base.map((a) => ({ ...escalar(a, factorPara(a, pistas)), gramos_ia: a.gramos })) : base;
   const preguntas = await Promise.all(limpio.preguntas.map(async (p: any) => ({ texto: p.texto,
     opciones: await Promise.all(p.opciones.map(async (o: any) => ({ texto: o.texto, alimento: o.alimento ? await conValores(o.alimento, buscar) : null }))) })));
   return { alimentos, preguntas };

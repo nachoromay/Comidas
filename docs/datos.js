@@ -121,7 +121,7 @@ async function unaVuelta() {
       if (p.analizar) {
         const r = await analizar({ imagen: p.imagen, texto: p.texto, nota: p.comida.nota });
         if (!r.alimentos.length) throw new ErrorDatos('ia', 'La IA no encontró comida. Tocá para cargarla a mano.', 'vacia');
-        const listo = { ...p, analizar: false, imagen: null, error: '', limite: null, comida: { ...p.comida, alimentos: r.alimentos, revisar: true } };
+        const listo = { ...p, analizar: false, imagen: null, error: '', limite: null, comida: { ...p.comida, alimentos: r.alimentos, ...(p.imagen && { ia: loQueDijoLaIA(r.alimentos) }), revisar: true } };
         if (!(await siSigueIgual(p.id, p.comida.version, listo))) continue;
         p = listo; avisos.cambio();
       }
@@ -141,6 +141,9 @@ async function unaVuelta() {
   }
 }
 
+/** Se guarda junto a la comida para que la app aprenda de lo que corregís. */
+export const loQueDijoLaIA = (alimentos) => alimentos.map((a) => ({ id: a.id, nombre: a.nombre, usda_id: a.usda_id ?? null, gramos: a.gramos_ia ?? a.gramos }));
+
 // ───────── Foto: se achica y se pasa a JPEG antes de salir del teléfono ─────────
 export async function prepararFoto(archivo) {
   const url = URL.createObjectURL(archivo);
@@ -156,6 +159,7 @@ export async function prepararFoto(archivo) {
     const imagen = aJpeg(1536, 0.8); let mini = aJpeg(320, 0.7);
     if (mini.length > 140000) mini = aJpeg(240, 0.5);
     if (!imagen.startsWith('data:image/jpeg')) throw new Error('No pude abrir esa foto. Probá con otra.');
-    return { imagen, mini };
+    let guardable = aJpeg(768, 0.7); if (guardable.length > 500000) guardable = aJpeg(512, 0.6);      // la que queda guardada para aprender
+    return { imagen, mini, guardable };
   } finally { URL.revokeObjectURL(url); }
 }
